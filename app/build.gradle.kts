@@ -88,6 +88,18 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all { test ->
+                // Use Google's official Maven Central mirror so Robolectric android-all downloads
+                // remain reliable on shared CI runners without Maven Central HTTP 429 rate limits.
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2"
+                )
+                test.systemProperty(
+                    "robolectric.dependency.repo.id",
+                    "google-maven-central-mirror"
+                )
+            }
         }
     }
 }
