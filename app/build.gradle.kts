@@ -55,8 +55,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                // Fallback signing so APKs built without custom release secrets are still v2/v3 signed
+                // and directly installable on Android devices instead of emitting an uninstallable unsigned APK.
+                signingConfigs.getByName("debug")
             }
         }
     }

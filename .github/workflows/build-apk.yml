@@ -44,7 +44,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
             echo "path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
           else
-            echo "No release keystore secret configured; building unsigned release APK."
+            echo "No release keystore secret configured; signing release APK with fallback debug keystore so it is directly installable."
           fi
 
       - name: Build Minified Release APK
@@ -55,7 +55,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Verify APK Size Constraint (< 25MB)
+      - name: Verify APK Signature & Size Constraint (< 25MB)
         shell: bash
         run: |
           APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
@@ -63,10 +63,14 @@ jobs:
             echo "ERROR: Release APK not found!"
             exit 1
           fi
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_FILE"
+          fi
           SIZE_BYTES=$(stat -c%s "$APK_FILE")
           MAX_BYTES=$((25 * 1024 * 1024))
           SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $SIZE_BYTES / (1024 * 1024)}")
-          echo "Built Release APK: $APK_FILE (${SIZE_MB} MB / 25.00 MB max)"
+          echo "Built Signed Release APK: $APK_FILE (${SIZE_MB} MB / 25.00 MB max)"
           if [ "$SIZE_BYTES" -gt "$MAX_BYTES" ]; then
             echo "ERROR: APK size ${SIZE_MB} MB exceeds 25 MB limit!"
             exit 1
