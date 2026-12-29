@@ -106,6 +106,7 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 
 data class MainScreenCallbacks(
     val onRequestOverlayPermission: () -> Unit,
+    val onOpenAppInfoSettings: () -> Unit,
     val onRequestNotificationPermission: () -> Unit,
     val onStartCoachAndOverlay: () -> Unit,
     val onStopCoachAndOverlay: () -> Unit,
@@ -288,13 +289,44 @@ private fun CoachDashboardTab(
                     if (!hasOverlayPermission || !hasNotificationPermission) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!hasOverlayPermission) {
-                                OutlinedButton(
-                                    onClick = callbacks.onRequestOverlayPermission,
+                                Surface(
+                                    color = HextechSurfaceElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AmberScout.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Cấp quyền hiển thị Bong bóng nổi (Overlay)")
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Cấp quyền Hiển thị trên ứng dụng khác (Overlay)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = AmberScout,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Trên Android 13–15 / Samsung One UI, nút gạt có thể bị mờ với file APK cài ngoài:\n1) Bấm nút Mở quyền Overlay bên dưới trước 1 lần.\n2) Bấm Mở Thông tin ứng dụng → chọn biểu tượng ⋮ (góc phải trên) → \"Cho phép cài đặt bị hạn chế\" (nếu Samsung không hiện ⋮, tạm tắt Tự động chặn trong Bảo mật).\n3) Quay lại bật quyền Overlay là xong.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                        OutlinedButton(
+                                            onClick = callbacks.onRequestOverlayPermission,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("1. Mở quyền Bong bóng nổi (Overlay)")
+                                        }
+                                        OutlinedButton(
+                                            onClick = callbacks.onOpenAppInfoSettings,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = ArcaneCyan)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("2. Mở Thông tin ứng dụng (Mở khóa nút bị mờ)")
+                                        }
+                                    }
                                 }
                             }
                             if (!hasNotificationPermission) {
@@ -581,7 +613,7 @@ private fun SettingsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -804,10 +836,21 @@ private fun SettingsTab(
                     OutlinedTextField(
                         value = metaUrlInput,
                         onValueChange = { metaUrlInput = it },
-                        label = { Text("URL tft_patch_data.json (HTTPS)") },
+                        label = { Text("URL nguồn Meta JSON (CommunityDragon / GitHub)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (metaUrlInput.trim() != com.tftcoach.app.data.security.CoachSettings.DEFAULT_META_DATA_URL) {
+                        TextButton(
+                            onClick = {
+                                metaUrlInput = com.tftcoach.app.data.security.CoachSettings.DEFAULT_META_DATA_URL
+                                callbacks.onSaveMetaDataUrl(metaUrlInput)
+                            }
+                        ) {
+                            Text("Khôi phục nguồn CommunityDragon Tiếng Việt mặc định")
+                        }
+                    }
 
                     Button(
                         onClick = {

@@ -126,7 +126,8 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
             rankTier = rankTier,
             highEloModeOverride = highEloOverride,
             metaDataUrl = prefs.getString(KEY_META_DATA_URL, CoachSettings.DEFAULT_META_DATA_URL)
-                ?.takeIf { it.isNotBlank() } ?: CoachSettings.DEFAULT_META_DATA_URL,
+                ?.takeIf { it.isNotBlank() && it != CoachSettings.LEGACY_PLACEHOLDER_META_DATA_URL }
+                ?: CoachSettings.DEFAULT_META_DATA_URL,
             activePatchVersion = prefs.getString(KEY_ACTIVE_PATCH, CoachSettings.DEFAULT_PATCH_VERSION)
                 ?.takeIf { it.isNotBlank() } ?: CoachSettings.DEFAULT_PATCH_VERSION,
             lastSyncTimestamp = prefs.getLong(KEY_LAST_SYNC_TS, 0L),

@@ -232,4 +232,114 @@ class SseClientsAndSyncTest {
         assertTrue(offlineResult is SyncResult.LoadedFromCache)
         assertEquals("14.24", (offlineResult as SyncResult.LoadedFromCache).patchVersion)
     }
+
+    @Test
+    fun dataSyncManager_parsesCommunityDragonFormatAndMigratesLegacyPlaceholderUrl() = runTest {
+        // Legacy broken placeholder URL stored on older installs must auto-migrate to CommunityDragon
+        securePrefs.setMetaDataUrl(com.tftcoach.app.data.security.CoachSettings.LEGACY_PLACEHOLDER_META_DATA_URL)
+        assertEquals(
+            com.tftcoach.app.data.security.CoachSettings.DEFAULT_META_DATA_URL,
+            securePrefs.currentSettings.metaDataUrl
+        )
+
+        val champsJson = (1..12).joinToString(",") { idx ->
+            val cost = ((idx - 1) % 5) + 1
+            val trait = if (idx <= 6) "Pháp Sư" else "Vệ Sĩ"
+            val role = if (idx <= 6) "APCarry" else "APTank"
+            """
+            {
+              "apiName": "DA_19_Champ$idx",
+              "name": "Champ$idx",
+              "cost": $cost,
+              "role": "$role",
+              "traits": ["$trait"],
+              "ability": { "name": "Kỹ năng $idx", "desc": "Gây <magicDamage>@Dmg@</magicDamage> sát thương phép." },
+              "stats": { "initialMana": 20.0, "mana": 60.0 }
+            }
+            """.trimIndent()
+        }
+
+        val cdragonJson = """
+            {
+              "sets": {
+                "19": {
+                  "name": "Mùa 19",
+                  "champions": [
+                    $champsJson,
+                    {
+                      "apiName": "DA_19_NullDummy",
+                      "name": null,
+                      "cost": 1,
+                      "traits": [],
+                      "ability": { "name": null, "desc": null },
+                      "stats": { "initialMana": null, "mana": null }
+                    }
+                  ],
+                  "traits": [{"apiName": "Set19_Mage", "name": "Pháp Sư"}]
+                }
+              },
+              "items": [
+                {
+                  "apiName": "DA_NullDescItem",
+                  "name": null,
+                  "desc": null,
+                  "composition": [],
+                  "tags": [],
+                  "isAugment": false
+                },
+                {
+                  "apiName": "DA_Component_TearOfTheGoddess",
+                  "name": "Nước Mắt Nữ Thần",
+                  "desc": null,
+                  "composition": [],
+                  "tags": ["Item.Equippable.Item.Component"],
+                  "isAugment": false
+                },
+                {
+                  "apiName": "DA_Component_BFSword",
+                  "name": "Kiếm B.F.",
+                  "desc": "+10% SMCK",
+                  "composition": [],
+                  "tags": ["Item.Equippable.Item.Component"],
+                  "isAugment": false
+                },
+                {
+                  "apiName": "DA_SpearOfShojin",
+                  "name": "Ngọn Giáo Shojin",
+                  "desc": "Đòn đánh hồi thêm năng lượng.",
+                  "composition": ["DA_Component_TearOfTheGoddess", "DA_Component_BFSword"],
+                  "tags": ["Item.Equippable.Item.Craftable"],
+                  "isAugment": false
+                }
+              ]
+            }
+        """.trimIndent()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(cdragonJson))
+        val apiService = NetworkClientFactory.createRetrofit(
+            baseUrl = server.url("/").toString()
+        ).create(TftMetaApiService::class.java)
+
+        val syncManager = DataSyncManager(
+            context = context,
+            database = database,
+            securePrefs = securePrefs,
+            apiService = apiService,
+            clockMillis = { 1_735_500_000_000L },
+            allowCleartextForTesting = true
+        )
+
+        val result = syncManager.syncMetaData(customUrl = server.url("/cdragon/tft/vi_vn.json").toString())
+        assertTrue("Expected SyncResult.Success, got $result", result is SyncResult.Success)
+        val success = result as SyncResult.Success
+        assertEquals("Set 19", success.patchVersion)
+        assertEquals(12, success.championsCount)
+        assertEquals(3, success.itemsCount)
+        assertEquals(2, success.compsCount)
+        assertEquals("Ngọn Giáo Shojin", database.itemDao().getById("DA_SpearOfShojin")?.name)
+        assertEquals(
+            listOf("DA_Component_TearOfTheGoddess", "DA_Component_BFSword"),
+            database.itemDao().getById("DA_SpearOfShojin")?.recipe
+        )
+    }
 }

@@ -10,6 +10,7 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 sealed interface SyncResult {
@@ -36,9 +37,10 @@ sealed interface SyncResult {
 }
 
 /**
- * Downloads `tft_patch_data.json` from a configurable URL, caches raw JSON on disk for offline
- * resilience, and atomically persists champions, items, and meta comps into Room DB via
- * [com.tftcoach.app.data.local.dao.TftMetaTransactionDao].
+ * Downloads TFT patch metadata from either Riot's official CommunityDragon (`vi_vn.json`) or
+ * a custom `tft_patch_data.json` HTTPS endpoint, caches normalized compact JSON on disk for
+ * instant offline resilience, and atomically persists champions, items, and meta comps into
+ * Room DB via [com.tftcoach.app.data.local.dao.TftMetaTransactionDao].
  */
 class DataSyncManager(
     context: Context,
@@ -54,7 +56,13 @@ class DataSyncManager(
     private val cacheFile: File = File(context.applicationContext.cacheDir, CACHE_FILE_NAME)
 
     suspend fun syncMetaData(customUrl: String? = null): SyncResult = withContext(ioDispatcher) {
-        val targetUrl = (customUrl ?: securePrefs.currentSettings.metaDataUrl).trim()
+        val rawCandidate = (customUrl ?: securePrefs.currentSettings.metaDataUrl).trim()
+        val targetUrl = if (rawCandidate == com.tftcoach.app.data.security.CoachSettings.LEGACY_PLACEHOLDER_META_DATA_URL) {
+            com.tftcoach.app.data.security.CoachSettings.DEFAULT_META_DATA_URL
+        } else {
+            rawCandidate
+        }
+
         if (!isAllowedSyncUrl(targetUrl)) {
             return@withContext SyncResult.Failure(
                 message = "URL đồng bộ Meta không hợp lệ (chỉ chấp nhận HTTPS)."
@@ -64,21 +72,33 @@ class DataSyncManager(
         val networkAttempt = runCatching {
             val response = apiService.downloadPatchJson(targetUrl)
             if (!response.isSuccessful) {
-                throw IOException("Tải tft_patch_data.json thất bại (HTTP ${response.code()}).")
+                throw IOException("Tải dữ liệu Meta thất bại (HTTP ${response.code()}).")
             }
-            val rawJson = response.body()?.use { it.string() }.orEmpty()
-            if (rawJson.isBlank()) {
-                throw IOException("Nội dung tft_patch_data.json rỗng.")
+            val body = response.body()
+                ?: throw IOException("Nội dung dữ liệu Meta trả về rỗng.")
+
+            val payload = body.use { responseBody ->
+                if (isCommunityDragonUrl(targetUrl)) {
+                    CommunityDragonTftParser.parseStream(responseBody.byteStream(), json)
+                } else {
+                    val rawJson = responseBody.string()
+                    if (rawJson.isBlank()) {
+                        throw IOException("Nội dung tft_patch_data.json rỗng.")
+                    }
+                    parseCustomOrCommunityDragonString(rawJson)
+                }
             }
-            val payload = parseAndPersistPayload(rawJson)
-            writeCacheAtomically(rawJson)
+
+            val persisted = persistPayload(payload)
+            // Always cache the compact normalized TftPatchPayload (~40 KB) instead of raw 13 MB JSON
+            writeCacheAtomically(json.encodeToString(persisted))
             val now = clockMillis()
-            securePrefs.recordMetaSync(payload.patchVersion, now)
+            securePrefs.recordMetaSync(persisted.patchVersion, now)
             SyncResult.Success(
-                patchVersion = payload.patchVersion,
-                championsCount = payload.champions.size,
-                itemsCount = payload.items.size,
-                compsCount = payload.metaComps.size,
+                patchVersion = persisted.patchVersion,
+                championsCount = persisted.champions.size,
+                itemsCount = persisted.items.size,
+                compsCount = persisted.metaComps.size,
                 syncedAtMillis = now
             )
         }
@@ -110,7 +130,7 @@ class DataSyncManager(
         if (!hasLocalCache()) return null
         return try {
             val rawJson = cacheFile.readText(Charsets.UTF_8)
-            val payload = parseAndPersistPayload(rawJson)
+            val payload = persistPayload(parseCustomOrCommunityDragonString(rawJson))
             SyncResult.LoadedFromCache(
                 patchVersion = payload.patchVersion,
                 championsCount = payload.champions.size,
@@ -125,10 +145,19 @@ class DataSyncManager(
         }
     }
 
-    private suspend fun parseAndPersistPayload(rawJson: String): TftPatchPayload {
-        val payload = json.decodeFromString<TftPatchPayload>(rawJson)
+    private fun parseCustomOrCommunityDragonString(rawJson: String): TftPatchPayload {
+        // Detect CommunityDragon format when `"sets"` exists and `"patch_version"` is absent
+        val customAttempt = runCatching { json.decodeFromString<TftPatchPayload>(rawJson) }
+        val custom = customAttempt.getOrNull()
+        if (custom != null && custom.patchVersion.isNotBlank() && custom.champions.isNotEmpty()) {
+            return custom
+        }
+        return CommunityDragonTftParser.parseString(rawJson, json)
+    }
+
+    private suspend fun persistPayload(payload: TftPatchPayload): TftPatchPayload {
         val patchVersion = payload.patchVersion.trim()
-        require(patchVersion.isNotBlank()) { "Thiếu trường patch_version trong tft_patch_data.json" }
+        require(patchVersion.isNotBlank()) { "Thiếu trường patch_version trong dữ liệu Meta" }
 
         val championEntities = payload.champions.map { it.toEntity() }
         val itemEntities = payload.items.map { it.toEntity() }
@@ -142,6 +171,9 @@ class DataSyncManager(
         )
         return payload.copy(patchVersion = patchVersion)
     }
+
+    private fun isCommunityDragonUrl(url: String): Boolean =
+        url.contains("communitydragon.org", ignoreCase = true)
 
     private fun writeCacheAtomically(rawJson: String) {
         val parentDir = cacheFile.parentFile ?: return

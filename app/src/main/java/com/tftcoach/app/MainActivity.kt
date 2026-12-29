@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                     hasNotificationPermission = hasNotificationPermission,
                     callbacks = MainScreenCallbacks(
                         onRequestOverlayPermission = ::requestOverlayPermission,
+                        onOpenAppInfoSettings = ::openAppInfoSettings,
                         onRequestNotificationPermission = ::requestNotificationPermission,
                         onStartCoachAndOverlay = ::launchMediaProjectionConsent,
                         onStopCoachAndOverlay = ::stopCoachAndOverlayServices,
@@ -121,6 +122,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
+        // If user unlocked Overlay permission while ScreenCaptureService is already active, attach bubble immediately
+        if (hasOverlayPermission &&
+            app.captureCoordinator.captureState.value is com.tftcoach.app.domain.vision.ScreenCaptureState.Running
+        ) {
+            ContextCompat.startForegroundService(
+                this,
+                FloatingOverlayService.createStartIntent(this)
+            )
+        }
     }
 
     private fun refreshPermissions() {
@@ -136,11 +146,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestOverlayPermission() {
-        val intent = Intent(
+        val packageIntent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")
         )
-        overlayPermissionLauncher.launch(intent)
+        runCatching {
+            overlayPermissionLauncher.launch(packageIntent)
+        }.onFailure {
+            overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
+    private fun openAppInfoSettings() {
+        val appInfoIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName")
+        )
+        overlayPermissionLauncher.launch(appInfoIntent)
     }
 
     private fun requestNotificationPermission() {

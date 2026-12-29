@@ -36,8 +36,10 @@ data class CoachSettings(
         }
 
     companion object {
-        const val DEFAULT_META_DATA_URL: String =
+        const val LEGACY_PLACEHOLDER_META_DATA_URL: String =
             "https://raw.githubusercontent.com/tft-coach-meta/tft-data/main/tft_patch_data.json"
-        const val DEFAULT_PATCH_VERSION: String = "14.23"
+        const val DEFAULT_META_DATA_URL: String =
+            "https://raw.communitydragon.org/latest/cdragon/tft/vi_vn.json"
+        const val DEFAULT_PATCH_VERSION: String = "Set 19"
     }
 }
