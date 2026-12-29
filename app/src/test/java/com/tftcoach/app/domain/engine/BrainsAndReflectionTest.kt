@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.tftcoach.app.data.local.AppDatabase
 import com.tftcoach.app.data.local.entity.AiLessonEntity
 import com.tftcoach.app.data.local.entity.ChampionEntity
+import com.tftcoach.app.data.local.entity.ItemEntity
 import com.tftcoach.app.data.local.entity.MatchHistoryEntity
 import com.tftcoach.app.data.local.entity.MetaCompEntity
 import com.tftcoach.app.data.local.entity.RoundSnapshotEntity
@@ -180,9 +181,35 @@ class BrainsAndReflectionTest {
     }
 
     @Test
+    fun promptTemplates_coachSystemPromptContainsVerbatimTemplateAndAll5Placeholders() {
+        val prompt = PromptTemplates.COACH_SYSTEM_PROMPT
+        assertTrue(prompt.startsWith("Bạn là một Huấn luyện viên (Coach) Đấu Trường Chân Lý (TFT) trình độ Thách Đấu."))
+        assertTrue(prompt.contains("- Mức rank hiện tại của người chơi: {{USER_RANK}}"))
+        assertTrue(prompt.contains("- Trạng thái hiện tại (Stage, Vàng, Cấp, Máu, Tướng trên bàn/hàng chờ, Mảnh đồ): {{GAME_STATE_JSON}}"))
+        assertTrue(prompt.contains("- Kết quả soi bài đối thủ (Số nhà đang tranh bài và tướng họ đang giữ): {{SCOUT_DATA_JSON}}"))
+        assertTrue(prompt.contains("- Dữ liệu Meta bản vá hiện tại (Đội hình mạnh, kỹ năng tướng, công thức đồ liên quan): {{META_CONTEXT_JSON}}"))
+        assertTrue(prompt.contains("- Bài học kinh nghiệm rút ra từ các trận thua trước: {{PAST_LESSONS}}"))
+        assertTrue(prompt.contains("QUY TẮC TƯ DUY THEO MỨC RANK:"))
+        assertTrue(prompt.contains("QUY TẮC ĐẦU RA (BẮT BUỘC ĐỂ ĐỌC GIỌNG NÓI NHANH):"))
+        assertTrue(prompt.endsWith("- Tổng độ dài toàn bộ câu trả lời KHÔNG VƯỢT QUÁ 30 TỪ."))
+    }
+
+    @Test
     fun deepBrainEngine_prefetchesWithTop3LessonsAndSupportsImmediateAndMidStreamHandoff() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         database.championDao().upsertAll(sampleChampions)
+        database.itemDao().upsertAll(
+            listOf(
+                ItemEntity("TFT_Item_Tear", "Nước Mắt Nữ Thần", emptyList(), "+15 Mana", isComponent = true),
+                ItemEntity(
+                    "TFT_Item_BlueBuff",
+                    "Blue Buff",
+                    listOf("TFT_Item_Tear", "TFT_Item_Tear"),
+                    "Giảm năng lượng tối đa",
+                    isComponent = false
+                )
+            )
+        )
         database.metaCompDao().upsertAll(listOf(sampleComp))
 
         // Insert 4 lessons; DeepBrainEngine MUST select at most 3 most relevant ones
@@ -276,9 +303,21 @@ class BrainsAndReflectionTest {
         val cached = deepBrain.getPrefetchedAdviceSnapshot()
         assertNotNull(cached)
         assertEquals(3, cached!!.appliedLessonsCount)
-        assertTrue(capturedRequests.first().userPrompt.contains("stage_3_contested"))
-        assertTrue(capturedRequests.first().userPrompt.contains("Ahri Arcana Flex"))
-        assertFalse(capturedRequests.first().userPrompt.contains("Quy tac chien thuat so 4"))
+
+        val firstRequest = capturedRequests.first()
+        val sysPrompt = firstRequest.systemPrompt
+        // All 5 placeholders in COACH_SYSTEM_PROMPT must be cleanly populated
+        assertFalse("Unreplaced template placeholder found in systemPrompt", sysPrompt.contains("{{"))
+        assertTrue(sysPrompt.contains("Kim Cương (DIAMOND)"))
+        assertTrue(sysPrompt.contains("\"stage\":\"3-2\""))
+        assertTrue(sysPrompt.contains("\"contested_opponents\":2"))
+        assertTrue(sysPrompt.contains("Ahri Arcana Flex"))
+        assertTrue(sysPrompt.contains("Blue Buff"))
+        assertTrue(sysPrompt.contains("Nước Mắt Nữ Thần"))
+        assertTrue(sysPrompt.contains("Quy tac chien thuat so 1"))
+        assertFalse(sysPrompt.contains("Quy tac chien thuat so 4"))
+        assertTrue(sysPrompt.contains("KHÔNG VƯỢT QUÁ 30 TỪ"))
+        assertTrue(firstRequest.userPrompt.contains("stage_3_contested"))
 
         // 2. Next planning round starts -> delivers pre-fetched advice immediately!
         assertTrue(deepBrain.deliverPrefetchedForPlanningRound("3-3"))

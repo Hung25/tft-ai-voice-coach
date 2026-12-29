@@ -383,6 +383,7 @@ class DeepBrainEngine(
 
         val allComps = database.metaCompDao().getTopCompsByPatch(patchVersion = patch, limit = 12)
         val champions = database.championDao().getAll()
+        val items = database.itemDao().getAll()
         val relevantLessons = database.aiLessonDao().getTopRelevantLessons(
             patchVersion = patch,
             rankTier = rankTier,
@@ -408,6 +409,7 @@ class DeepBrainEngine(
             relevantMetaComps = relevantComps,
             relevantLessons = relevantLessons,
             championsCatalog = champions,
+            itemsCatalog = items,
             triggerReason = reason
         )
     }
