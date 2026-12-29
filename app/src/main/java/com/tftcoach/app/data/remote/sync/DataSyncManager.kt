@@ -84,6 +84,7 @@ class DataSyncManager(
         }
 
         networkAttempt.getOrElse { error ->
+            if (error is kotlinx.coroutines.CancellationException) throw error
             // Offline resilience: fall back to cached JSON if available and valid
             val fallback = restoreFromCacheInternal(error.localizedMessage ?: "Không thể kết nối máy chủ.")
             fallback ?: SyncResult.Failure(
@@ -107,7 +108,7 @@ class DataSyncManager(
 
     private suspend fun restoreFromCacheInternal(reason: String): SyncResult.LoadedFromCache? {
         if (!hasLocalCache()) return null
-        return runCatching {
+        return try {
             val rawJson = cacheFile.readText(Charsets.UTF_8)
             val payload = parseAndPersistPayload(rawJson)
             SyncResult.LoadedFromCache(
@@ -117,7 +118,11 @@ class DataSyncManager(
                 compsCount = payload.metaComps.size,
                 networkErrorMessage = reason
             )
-        }.getOrNull()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun parseAndPersistPayload(rawJson: String): TftPatchPayload {

@@ -1,0 +1,329 @@
+package com.tftcoach.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.tftcoach.app.TftCoachApplication
+import com.tftcoach.app.data.local.AppDatabase
+import com.tftcoach.app.data.local.entity.AiLessonEntity
+import com.tftcoach.app.data.local.entity.MetaCompEntity
+import com.tftcoach.app.data.local.model.MatchWithSnapshots
+import com.tftcoach.app.data.local.model.RankTier
+import com.tftcoach.app.data.remote.sync.DataSyncManager
+import com.tftcoach.app.data.remote.sync.SyncResult
+import com.tftcoach.app.data.security.AiProvider
+import com.tftcoach.app.data.security.CoachSettings
+import com.tftcoach.app.data.security.SecurePreferencesManager
+import com.tftcoach.app.domain.engine.CoachSessionOrchestrator
+import com.tftcoach.app.domain.engine.CoachSessionUiState
+import com.tftcoach.app.domain.reflection.ReflectionResult
+import com.tftcoach.app.domain.vision.ScreenCaptureState
+import com.tftcoach.app.service.ScreenCaptureCoordinator
+import com.tftcoach.app.service.StreamingTTSManager
+import com.tftcoach.app.service.TtsState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Immutable UI state backing [com.tftcoach.app.ui.screens.MainScreen].
+ * Raw API keys are intentionally excluded (read/written directly via [SecurePreferencesManager]).
+ */
+data class MainUiState(
+    val settings: CoachSettings = CoachSettings(),
+    val captureState: ScreenCaptureState = ScreenCaptureState.Idle,
+    val isCoachingActive: Boolean = true,
+    val isManualScoutingActive: Boolean = false,
+    val sessionState: CoachSessionUiState = CoachSessionUiState(),
+    val ttsState: TtsState = TtsState.Initializing,
+    val championsCount: Int = 0,
+    val itemsCount: Int = 0,
+    val metaComps: List<MetaCompEntity> = emptyList(),
+    val matchesWithSnapshots: List<MatchWithSnapshots> = emptyList(),
+    val aiLessons: List<AiLessonEntity> = emptyList(),
+    val isSyncingMeta: Boolean = false,
+    val isAnalyzingMatchId: String? = null,
+    val statusBannerMessage: String? = null
+)
+
+class MainViewModel(
+    private val database: AppDatabase,
+    private val securePrefs: SecurePreferencesManager,
+    private val dataSyncManager: DataSyncManager,
+    private val ttsManager: StreamingTTSManager,
+    private val captureCoordinator: ScreenCaptureCoordinator,
+    private val sessionOrchestrator: CoachSessionOrchestrator,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            settings = securePrefs.currentSettings,
+            captureState = captureCoordinator.captureState.value,
+            isCoachingActive = captureCoordinator.isCoachingActive.value,
+            isManualScoutingActive = captureCoordinator.isManualScoutingActive.value,
+            sessionState = sessionOrchestrator.sessionState.value,
+            ttsState = ttsManager.ttsState.value
+        )
+    )
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    init {
+        observeReactiveStreams()
+        restoreCacheIfEmpty()
+    }
+
+    private fun observeReactiveStreams() {
+        viewModelScope.launch {
+            securePrefs.settingsFlow.collect { settings ->
+                _uiState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            captureCoordinator.captureState.collect { capState ->
+                _uiState.update { it.copy(captureState = capState) }
+            }
+        }
+        viewModelScope.launch {
+            captureCoordinator.isCoachingActive.collect { active ->
+                _uiState.update { it.copy(isCoachingActive = active) }
+            }
+        }
+        viewModelScope.launch {
+            captureCoordinator.isManualScoutingActive.collect { scouting ->
+                _uiState.update { it.copy(isManualScoutingActive = scouting) }
+            }
+        }
+        viewModelScope.launch {
+            sessionOrchestrator.sessionState.collect { session ->
+                _uiState.update { it.copy(sessionState = session) }
+            }
+        }
+        viewModelScope.launch {
+            ttsManager.ttsState.collect { tts ->
+                _uiState.update { it.copy(ttsState = tts) }
+            }
+        }
+        viewModelScope.launch {
+            database.championDao().observeAll().collect { champs ->
+                _uiState.update { it.copy(championsCount = champs.size) }
+            }
+        }
+        viewModelScope.launch {
+            database.itemDao().observeAll().collect { items ->
+                _uiState.update { it.copy(itemsCount = items.size) }
+            }
+        }
+        viewModelScope.launch {
+            database.metaCompDao().observeAll().collect { comps ->
+                _uiState.update { it.copy(metaComps = comps) }
+            }
+        }
+        viewModelScope.launch {
+            database.matchHistoryDao().observeAllMatchesWithSnapshots().collect { matches ->
+                _uiState.update { it.copy(matchesWithSnapshots = matches) }
+            }
+        }
+        viewModelScope.launch {
+            database.aiLessonDao().observeAllLessons().collect { lessons ->
+                _uiState.update { it.copy(aiLessons = lessons) }
+            }
+        }
+    }
+
+    private fun restoreCacheIfEmpty() {
+        viewModelScope.launch(ioDispatcher) {
+            dataSyncManager.restoreFromCacheIfDatabaseEmpty()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Settings Actions
+    // -------------------------------------------------------------------------
+
+    fun selectProvider(provider: AiProvider) {
+        securePrefs.setProvider(provider)
+    }
+
+    fun saveApiKey(provider: AiProvider, rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            setStatusBanner("Vui lòng nhập API Key hợp lệ.")
+            return
+        }
+        securePrefs.setApiKey(provider, trimmed)
+        setStatusBanner("Đã mã hóa và lưu API Key ${provider.displayName} an toàn.")
+    }
+
+    fun clearApiKey(provider: AiProvider) {
+        securePrefs.clearApiKey(provider)
+        setStatusBanner("Đã xóa API Key ${provider.displayName}.")
+    }
+
+    fun saveModel(provider: AiProvider, modelName: String) {
+        securePrefs.setModel(provider, modelName)
+        setStatusBanner("Đã cập nhật model: ${modelName.trim().ifEmpty { provider.defaultModel }}")
+    }
+
+    fun selectRankTier(rankTier: RankTier) {
+        securePrefs.setRankTier(rankTier)
+    }
+
+    fun setHighEloOverride(enabled: Boolean?) {
+        securePrefs.setHighEloModeOverride(enabled)
+    }
+
+    fun updateTtsConfig(speechRate: Float, pitch: Float) {
+        securePrefs.setTtsConfig(speechRate, pitch)
+        ttsManager.applyVoiceSettings(speechRate, pitch)
+    }
+
+    fun saveMetaDataUrl(url: String) {
+        securePrefs.setMetaDataUrl(url)
+    }
+
+    fun syncMetaData(customUrl: String? = null) {
+        if (_uiState.value.isSyncingMeta) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingMeta = true, statusBannerMessage = null) }
+            val result = dataSyncManager.syncMetaData(customUrl)
+            val message = when (result) {
+                is SyncResult.Success ->
+                    "Đồng bộ Patch ${result.patchVersion} thành công: ${result.championsCount} tướng, ${result.itemsCount} trang bị, ${result.compsCount} đội hình."
+                is SyncResult.LoadedFromCache ->
+                    "Mất mạng (${result.networkErrorMessage}). Đã tải từ bộ nhớ đệm Patch ${result.patchVersion}."
+                is SyncResult.Failure ->
+                    "Đồng bộ Meta thất bại: ${result.message}"
+            }
+            _uiState.update { it.copy(isSyncingMeta = false, statusBannerMessage = message) }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Live Coach & Tactical Actions
+    // -------------------------------------------------------------------------
+
+    fun selectTargetComp(comp: MetaCompEntity?) {
+        viewModelScope.launch {
+            sessionOrchestrator.selectTargetComp(comp)
+            val msg = if (comp != null) {
+                "Đã khóa mục tiêu: ${comp.compName} (Roll cấp ${comp.rollLevel})."
+            } else {
+                "Đã bỏ chọn đội hình mục tiêu (Chơi Flex)."
+            }
+            setStatusBanner(msg)
+        }
+    }
+
+    fun onCoachServicesStarted() {
+        sessionOrchestrator.startListening()
+        captureCoordinator.setCoachingActive(true)
+        setStatusBanner("Đã bật HLV Giọng nói (Chế độ Chỉ Đọc an toàn).")
+    }
+
+    fun onCoachServicesStopped() {
+        sessionOrchestrator.stopListening()
+        captureCoordinator.setCoachingActive(false)
+        setStatusBanner("Đã dừng dịch vụ HLV Giọng nói.")
+    }
+
+    fun toggleCoachingActive() {
+        val next = !captureCoordinator.isCoachingActive.value
+        captureCoordinator.setCoachingActive(next)
+    }
+
+    fun requestLiveAdviceNow() {
+        if (!_uiState.value.settings.hasActiveProviderKey) {
+            setStatusBanner("Chưa có API Key cho ${_uiState.value.settings.provider.displayName}.")
+            return
+        }
+        sessionOrchestrator.requestLiveAdviceNow()
+    }
+
+    fun testVoicePlayback() {
+        ttsManager.speakUrgent("Xin chào, HLV Giọng nói Đấu Trường Chân Lý đã sẵn sàng. Giữ 50 vàng lợi tức nhé!")
+    }
+
+    // -------------------------------------------------------------------------
+    // Match History & Post-Game Reflection Actions
+    // -------------------------------------------------------------------------
+
+    fun submitMatchPlacementAndReflect(
+        matchId: String,
+        finalPlacement: Int,
+        compPlayed: String
+    ) {
+        if (_uiState.value.isAnalyzingMatchId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingMatchId = matchId) }
+            val result = sessionOrchestrator.finishMatchAndReflect(
+                finalPlacement = finalPlacement,
+                explicitMatchId = matchId,
+                compPlayedOverride = compPlayed
+            )
+            applyReflectionBanner(result)
+        }
+    }
+
+    fun analyzeStoredLossMatch(matchId: String) {
+        if (_uiState.value.isAnalyzingMatchId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingMatchId = matchId) }
+            val result = sessionOrchestrator.reflectionEngine.analyzeLosingMatch(matchId)
+            applyReflectionBanner(result)
+        }
+    }
+
+    fun deleteMatch(matchId: String) {
+        viewModelScope.launch(ioDispatcher) {
+            database.matchHistoryDao().deleteMatchById(matchId)
+        }
+    }
+
+    fun deleteLesson(lessonId: Long) {
+        viewModelScope.launch(ioDispatcher) {
+            database.aiLessonDao().deleteById(lessonId)
+        }
+    }
+
+    fun dismissStatusBanner() {
+        _uiState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    private fun setStatusBanner(message: String) {
+        _uiState.update { it.copy(statusBannerMessage = message) }
+    }
+
+    private fun applyReflectionBanner(result: ReflectionResult) {
+        val message = when (result) {
+            is ReflectionResult.Success ->
+                "Đã tự học ${result.savedLessons.size} bài học mới: ${result.summary}"
+            is ReflectionResult.Skipped ->
+                result.reason
+            is ReflectionResult.Failure ->
+                "Phân tích trận thua lỗi: ${result.message}"
+        }
+        _uiState.update { it.copy(isAnalyzingMatchId = null, statusBannerMessage = message) }
+    }
+
+    companion object {
+        fun provideFactory(app: TftCoachApplication): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return MainViewModel(
+                        database = app.database,
+                        securePrefs = app.securePrefs,
+                        dataSyncManager = app.dataSyncManager,
+                        ttsManager = app.ttsManager,
+                        captureCoordinator = app.captureCoordinator,
+                        sessionOrchestrator = app.sessionOrchestrator
+                    ) as T
+                }
+            }
+    }
+}

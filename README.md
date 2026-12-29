@@ -10,9 +10,9 @@
 ## Tiến độ triển khai
 - [x] **Giai đoạn 1:** Cấu trúc Gradle Kotlin DSL, R8/ProGuard, GitHub Actions CI/CD, Room Database 6 bảng bật WAL + `ForeignKey` (`ON DELETE CASCADE` / `ON DELETE SET NULL`) + `@Index` + `@Transaction`.
 - [x] **Giai đoạn 2:** `EncryptedSharedPreferences`, Gemini & OpenAI OkHttp3 SSE Streaming Client, `DataSyncManager` đồng bộ `tft_patch_data.json` + cache offline, và `StreamingTTSManager` tách câu theo luồng hỗ trợ `QUEUE_ADD` / `QUEUE_FLUSH`.
-- [ ] **Giai đoạn 3:** `ScreenCaptureService` (`MediaProjection` + ROI Cropper + Semi-Auto Scouting) & `VisionEngine` (ML Kit OCR).
-- [ ] **Giai đoạn 4:** `FastBrainEngine`, `DeepBrainEngine` (Pre-fetching + Context Builder), `PostGameReflectionEngine`.
-- [ ] **Giai đoạn 5:** Giao diện Jetpack Compose (Main Screen + Floating Overlay Service) & kết nối toàn bộ luồng.
+- [x] **Giai đoạn 3:** `ScreenCaptureService` (`MediaProjection` + ROI Cropper + Semi-Auto Scouting) & `VisionEngine` (ML Kit OCR).
+- [x] **Giai đoạn 4:** `FastBrainEngine`, `DeepBrainEngine` (Pre-fetching + Context Builder), `PostGameReflectionEngine`, và `CoachSessionOrchestrator`.
+- [x] **Giai đoạn 5:** Giao diện Jetpack Compose Material 3 (`MainActivity`, `MainScreen`, `MainViewModel`) + `FloatingOverlayService` (Liquid Glass) & nối toàn bộ luồng dữ liệu.
 
 ## Build & Kiểm thử cục bộ
 ```bash

@@ -3,4 +3,10 @@
     <string name="app_name">TFT AI Voice Coach</string>
     <string name="notification_channel_coach_name">TFT Coach Service</string>
     <string name="notification_channel_coach_desc">Trạng thái chạy nền HLV Giọng nói Đấu Trường Chân Lý (Chỉ đọc màn hình)</string>
+    <string name="notification_capture_title">TFT AI Voice Coach đang hoạt động</string>
+    <string name="notification_capture_text">Chế độ Chỉ Đọc (Anti-Cheat Safe) đang theo dõi nhịp trận đấu và soi bài.</string>
+    <string name="notification_action_stop">Dừng Coach</string>
+    <string name="notification_overlay_title">Bong bóng TFT AI Voice Coach</string>
+    <string name="notification_overlay_text">Chạm để bật/tắt HLV, giữ để soi bài đối thủ.</string>
+    <string name="notification_action_hide_overlay">Ẩn bong bóng</string>
 </resources>

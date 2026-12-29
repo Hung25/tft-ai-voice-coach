@@ -1,0 +1,349 @@
+package com.tftcoach.app.domain.engine
+
+import com.tftcoach.app.data.local.AppDatabase
+import com.tftcoach.app.data.local.entity.MatchHistoryEntity
+import com.tftcoach.app.data.local.entity.MetaCompEntity
+import com.tftcoach.app.data.remote.client.UnifiedAiCoachClient
+import com.tftcoach.app.data.security.SecurePreferencesManager
+import com.tftcoach.app.domain.reflection.PostGameReflectionEngine
+import com.tftcoach.app.domain.reflection.ReflectionResult
+import com.tftcoach.app.domain.vision.CaptureEvent
+import com.tftcoach.app.domain.vision.ContestedPoolSummary
+import com.tftcoach.app.domain.vision.GameFrameObservation
+import com.tftcoach.app.domain.vision.GamePhase
+import com.tftcoach.app.service.ScreenCaptureCoordinator
+import com.tftcoach.app.service.StreamingTTSManager
+import java.io.Closeable
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Unified reactive snapshot of the active live coaching session consumed by both Main UI and
+ * Floating Overlay Service.
+ */
+data class CoachSessionUiState(
+    val isRunning: Boolean = false,
+    val activeMatchId: String? = null,
+    val selectedTargetComp: MetaCompEntity? = null,
+    val latestObservation: GameFrameObservation? = null,
+    val contestedSummary: ContestedPoolSummary = ContestedPoolSummary(),
+    val deepBrainState: DeepBrainState = DeepBrainState.Idle,
+    val latestSubtitle: String = "",
+    val recentAlerts: List<FastBrainAlert> = emptyList(),
+    val snapshotsRecordedCount: Int = 0
+)
+
+/**
+ * End-to-end live session coordinator wiring:
+ * - Phase 3 [ScreenCaptureCoordinator] capture & scouting events
+ * - Phase 4 [FastBrainEngine] (< 50ms local alerts) & [DeepBrainEngine] (Combat/Post-Scout Pre-fetching)
+ * - Phase 1 Room DB (`match_history` + `round_snapshots` FK-verified recording)
+ * - Phase 2 [StreamingTTSManager] voice playback & subtitle sync
+ * - Phase 4 [PostGameReflectionEngine] automatic Top 5-8 self-learning
+ */
+class CoachSessionOrchestrator(
+    private val database: AppDatabase,
+    private val securePrefs: SecurePreferencesManager,
+    private val aiClient: UnifiedAiCoachClient,
+    private val ttsManager: StreamingTTSManager,
+    private val captureCoordinator: ScreenCaptureCoordinator = ScreenCaptureCoordinator.Shared,
+    val fastBrainEngine: FastBrainEngine = FastBrainEngine(),
+    val deepBrainEngine: DeepBrainEngine = DeepBrainEngine(
+        database = database,
+        securePrefs = securePrefs,
+        aiClient = aiClient,
+        ttsManager = ttsManager
+    ),
+    val reflectionEngine: PostGameReflectionEngine = PostGameReflectionEngine(
+        database = database,
+        aiClient = aiClient
+    ),
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() }
+) : Closeable {
+
+    private val closed = AtomicBoolean(false)
+    private val scope = CoroutineScope(SupervisorJob() + defaultDispatcher)
+    private val matchLock = Any()
+    private val snapshotMutex = kotlinx.coroutines.sync.Mutex()
+
+    private val _sessionState = MutableStateFlow(CoachSessionUiState())
+    val sessionState: StateFlow<CoachSessionUiState> = _sessionState.asStateFlow()
+
+    private var eventCollectorJob: Job? = null
+    private var stateSyncJob: Job? = null
+    private var activeMatchId: String? = null
+    private var lastRecordedStage: String? = null
+    private var lastKnownLevel: Int = 1
+    private var lastKnownHp: Int = 100
+
+    /**
+     * Starts observing capture events, TTS subtitles, and DeepBrain state. Idempotent.
+     */
+    fun startListening() {
+        if (closed.get() || eventCollectorJob?.isActive == true) return
+
+        _sessionState.update { it.copy(isRunning = true) }
+
+        stateSyncJob = scope.launch {
+            launch {
+                ttsManager.currentSubtitle.collect { subtitle ->
+                    _sessionState.update { it.copy(latestSubtitle = subtitle) }
+                }
+            }
+            launch {
+                deepBrainEngine.state.collect { deepState ->
+                    _sessionState.update { it.copy(deepBrainState = deepState) }
+                }
+            }
+            launch {
+                captureCoordinator.contestedPoolSummary.collect { summary ->
+                    _sessionState.update { it.copy(contestedSummary = summary) }
+                }
+            }
+            launch {
+                securePrefs.settingsFlow.collect { settings ->
+                    ttsManager.applyVoiceSettings(settings.ttsSpeechRate, settings.ttsPitch)
+                }
+            }
+        }
+
+        eventCollectorJob = scope.launch {
+            captureCoordinator.captureEvents.collect { event ->
+                handleCaptureEvent(event)
+            }
+        }
+    }
+
+    /**
+     * Stops listening to live capture events (retaining historical match records in Room).
+     */
+    fun stopListening() {
+        eventCollectorJob?.cancel()
+        eventCollectorJob = null
+        stateSyncJob?.cancel()
+        stateSyncJob = null
+        deepBrainEngine.resetForNewMatch()
+        _sessionState.update { it.copy(isRunning = false, deepBrainState = DeepBrainState.Idle) }
+    }
+
+    /**
+     * Selects a target [MetaCompEntity] for FastBrain shop alerts, Semi-Auto Scouting contested
+     * counting, and DeepBrain tactical recommendations.
+     */
+    suspend fun selectTargetComp(metaComp: MetaCompEntity?) {
+        val champions = withContext(ioDispatcher) { database.championDao().getAll() }
+        fastBrainEngine.setTargetComp(metaComp, champions)
+        val trackedIds = fastBrainEngine.currentTargetChampionIds()
+        captureCoordinator.updateTrackedChampions(trackedIds)
+        _sessionState.update { it.copy(selectedTargetComp = metaComp) }
+    }
+
+    /**
+     * Triggers an immediate live streaming tactical recommendation on demand.
+     */
+    fun requestLiveAdviceNow() {
+        val obs = _sessionState.value.latestObservation ?: return
+        deepBrainEngine.streamLiveAdviceNow(
+            observation = obs,
+            contestedSummary = _sessionState.value.contestedSummary,
+            targetComp = _sessionState.value.selectedTargetComp,
+            reason = "Người chơi yêu cầu trực tiếp"
+        )
+    }
+
+    /**
+     * Finalizes the active (or latest) match with placement 1..8 and runs self-learning reflection
+     * automatically if the player placed Top 5-8.
+     */
+    suspend fun finishMatchAndReflect(
+        finalPlacement: Int,
+        explicitMatchId: String? = null,
+        compPlayedOverride: String? = null
+    ): ReflectionResult {
+        val resolvedMatchId = explicitMatchId ?: synchronized(matchLock) { activeMatchId }
+            ?: return ReflectionResult.Failure(
+                matchId = "",
+                message = "Chưa có trận đấu nào đang ghi nhận để kết thúc."
+            )
+
+        val compName = compPlayedOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: _sessionState.value.selectedTargetComp?.compName
+            ?: "Flex"
+
+        val result = reflectionEngine.recordPlacementAndReflect(
+            matchId = resolvedMatchId,
+            finalPlacement = finalPlacement,
+            compPlayed = compName
+        )
+
+        if (explicitMatchId == null || explicitMatchId == synchronized(matchLock) { activeMatchId }) {
+            resetLiveMatchTracking()
+        }
+        return result
+    }
+
+    fun resetLiveMatchTracking() {
+        synchronized(matchLock) {
+            activeMatchId = null
+            lastRecordedStage = null
+            lastKnownLevel = 1
+            lastKnownHp = 100
+        }
+        fastBrainEngine.resetForNewMatch()
+        deepBrainEngine.resetForNewMatch()
+        captureCoordinator.resetMatchSession()
+        _sessionState.update {
+            it.copy(
+                activeMatchId = null,
+                latestObservation = null,
+                contestedSummary = ContestedPoolSummary(),
+                recentAlerts = emptyList(),
+                snapshotsRecordedCount = 0
+            )
+        }
+    }
+
+    internal suspend fun handleCaptureEvent(event: CaptureEvent) {
+        when (event) {
+            is CaptureEvent.FrameAnalyzed -> handleFrameAnalyzed(event)
+            is CaptureEvent.OpponentScouted -> {
+                _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
+            }
+            is CaptureEvent.ScoutingSessionFinished -> {
+                _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
+                val latestObs = _sessionState.value.latestObservation ?: return
+                if (event.scoutedOpponentsCount > 0) {
+                    deepBrainEngine.prefetchForNextRound(
+                        observation = latestObs,
+                        contestedSummary = event.contestedSummary,
+                        targetComp = _sessionState.value.selectedTargetComp,
+                        reason = "Vừa soi xong ${event.scoutedOpponentsCount} nhà đối thủ"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun handleFrameAnalyzed(event: CaptureEvent.FrameAnalyzed) {
+        val obs = event.observation
+        obs.level?.let { lastKnownLevel = it }
+        obs.hp?.let { lastKnownHp = it }
+
+        _sessionState.update { it.copy(latestObservation = obs) }
+
+        // 1. FastBrainEngine (< 50ms local reflex rules)
+        val isHighElo = securePrefs.currentSettings.isHighEloCoachEnabled
+        val fastAlerts = fastBrainEngine.evaluate(obs, isHighEloMode = isHighElo)
+        if (fastAlerts.isNotEmpty()) {
+            fastBrainEngine.dispatchAlerts(fastAlerts, ttsManager)
+            _sessionState.update { state ->
+                state.copy(recentAlerts = (fastAlerts + state.recentAlerts).take(MAX_RECENT_ALERTS))
+            }
+        }
+
+        // 2. Persist unique per-stage RoundSnapshot to Room DB (FK-verified, zero orphans)
+        val stage = obs.stage
+        if (!stage.isNullOrBlank() && stage != synchronized(matchLock) { lastRecordedStage }) {
+            persistStageSnapshotAsync(obs, _sessionState.value.contestedSummary.totalContestedCopies)
+        }
+
+        // 3. DeepBrainEngine Combat Pre-fetching & Planning Round Immediate Delivery
+        if (event.isPhaseTransitionToCombat) {
+            deepBrainEngine.prefetchForNextRound(
+                observation = obs,
+                contestedSummary = _sessionState.value.contestedSummary,
+                targetComp = _sessionState.value.selectedTargetComp,
+                reason = "Vào giao tranh (Combat Pre-fetch)"
+            )
+        } else if (obs.phase == GamePhase.PLANNING && event.isStageChanged) {
+            deepBrainEngine.deliverPrefetchedForPlanningRound(obs.stage)
+        }
+    }
+
+    private fun persistStageSnapshotAsync(
+        observation: GameFrameObservation,
+        contestedCount: Int
+    ) {
+        val stage = observation.stage ?: return
+        scope.launch(ioDispatcher) {
+            snapshotMutex.lock()
+            try {
+                if (synchronized(matchLock) { lastRecordedStage } == stage) {
+                    return@launch
+                }
+                val matchId = ensureActiveMatchRecordLocked()
+                val snapshot = observation.toRoundSnapshotEntity(
+                    matchId = matchId,
+                    fallbackLevel = lastKnownLevel,
+                    fallbackHp = lastKnownHp,
+                    contestedCount = contestedCount
+                ) ?: return@launch
+
+                database.roundSnapshotDao().insertSnapshotVerified(snapshot)
+                synchronized(matchLock) {
+                    lastRecordedStage = stage
+                }
+                _sessionState.update { state ->
+                    state.copy(
+                        activeMatchId = matchId,
+                        snapshotsRecordedCount = state.snapshotsRecordedCount + 1
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep live coaching resilient even if a noisy OCR frame fails snapshot validation
+            } finally {
+                snapshotMutex.unlock()
+            }
+        }
+    }
+
+    private suspend fun ensureActiveMatchRecordLocked(): String {
+        val existing = synchronized(matchLock) { activeMatchId }
+        if (existing != null) return existing
+
+        val settings = securePrefs.currentSettings
+        val newMatchId = "match_${clockMillis()}_${UUID.randomUUID().toString().take(8)}"
+        val matchEntity = MatchHistoryEntity(
+            matchId = newMatchId,
+            timestamp = clockMillis(),
+            patchVersion = settings.activePatchVersion,
+            userRank = settings.rankTier,
+            finalPlacement = 0, // Ongoing match
+            compPlayed = _sessionState.value.selectedTargetComp?.compName ?: "Flex",
+            isAnalyzed = false
+        )
+        database.matchHistoryDao().upsertMatch(matchEntity)
+        synchronized(matchLock) {
+            activeMatchId = newMatchId
+        }
+        return newMatchId
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        stopListening()
+        deepBrainEngine.close()
+        scope.cancel()
+    }
+
+    companion object {
+        private const val MAX_RECENT_ALERTS: Int = 12
+    }
+}

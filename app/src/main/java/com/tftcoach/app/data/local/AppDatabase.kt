@@ -80,11 +80,14 @@ abstract class AppDatabase : RoomDatabase() {
 
         @VisibleForTesting
         fun createInMemoryForTesting(context: Context): AppDatabase {
+            val directExecutor = java.util.concurrent.Executor { runnable -> runnable.run() }
             return Room.inMemoryDatabaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java
             )
                 .allowMainThreadQueries()
+                .setQueryExecutor(directExecutor)
+                .setTransactionExecutor(directExecutor)
                 .addCallback(sqliteIntegrityCallback())
                 .build()
         }

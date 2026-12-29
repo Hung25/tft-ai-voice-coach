@@ -162,33 +162,55 @@ class OpenAiSseClient(
             return@withContext Result.failure(IllegalStateException("Chưa cấu hình OpenAI API Key."))
         }
 
-        runCatching {
-            val httpRequest = buildHttpRequest(
-                request = request,
-                apiKey = trimmedKey,
-                model = model,
-                streaming = false
-            )
-            standardClient.newCall(httpRequest).execute().use { response ->
-                val bodyString = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val parsedMsg = runCatching {
-                        json.decodeFromString<OpenAiCompletionResponse>(bodyString).error?.message
-                    }.getOrNull()
-                    throw IOException(
-                        parsedMsg ?: "OpenAI request failed with HTTP ${response.code}"
-                    )
-                }
-                val decoded = json.decodeFromString<OpenAiCompletionResponse>(bodyString)
-                decoded.error?.let { err ->
-                    throw IOException(err.message ?: "OpenAI API error")
-                }
-                val text = decoded.choices.firstOrNull()?.message?.content.orEmpty()
-                if (text.isBlank()) {
-                    throw IOException("OpenAI trả về phản hồi rỗng.")
-                }
-                text
+        val httpRequest = buildHttpRequest(
+            request = request,
+            apiKey = trimmedKey,
+            model = model,
+            streaming = false
+        )
+        val call = standardClient.newCall(httpRequest)
+        try {
+            kotlinx.coroutines.suspendCancellableCoroutine<Result<String>> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: IOException) {
+                        if (cont.isActive) {
+                            cont.resumeWith(kotlin.Result.success(Result.failure(e)))
+                        }
+                    }
+
+                    override fun onResponse(call: okhttp3.Call, response: Response) {
+                        val parsedResult = runCatching {
+                            response.use { res ->
+                                val bodyString = res.body?.string().orEmpty()
+                                if (!res.isSuccessful) {
+                                    val parsedMsg = runCatching {
+                                        json.decodeFromString<OpenAiCompletionResponse>(bodyString).error?.message
+                                    }.getOrNull()
+                                    throw IOException(
+                                        parsedMsg ?: "OpenAI request failed with HTTP ${res.code}"
+                                    )
+                                }
+                                val decoded = json.decodeFromString<OpenAiCompletionResponse>(bodyString)
+                                decoded.error?.let { err ->
+                                    throw IOException(err.message ?: "OpenAI API error")
+                                }
+                                val text = decoded.choices.firstOrNull()?.message?.content.orEmpty()
+                                if (text.isBlank()) {
+                                    throw IOException("OpenAI trả về phản hồi rỗng.")
+                                }
+                                text
+                            }
+                        }
+                        if (cont.isActive) {
+                            cont.resumeWith(kotlin.Result.success(parsedResult))
+                        }
+                    }
+                })
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            call.cancel()
+            throw ce
         }
     }
 

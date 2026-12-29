@@ -174,6 +174,10 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
                 // Recover from corrupted Android KeyStore keyset (e.g., after OS upgrade or backup mismatch)
                 resetCorruptedPrefsFile(appContext)
                 openEncryptedSharedPreferences(appContext)
+            } catch (_: java.io.IOException) {
+                // Recover from corrupted Tink protobuf keyset file on OEM updates/backup restore
+                resetCorruptedPrefsFile(appContext)
+                openEncryptedSharedPreferences(appContext)
             }
         }
 
