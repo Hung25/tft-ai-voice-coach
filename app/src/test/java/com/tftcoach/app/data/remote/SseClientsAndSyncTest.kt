@@ -1,0 +1,235 @@
+package com.tftcoach.app.data.remote
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.tftcoach.app.data.local.AppDatabase
+import com.tftcoach.app.data.local.model.RankTier
+import com.tftcoach.app.data.remote.client.GeminiSseClient
+import com.tftcoach.app.data.remote.client.NetworkClientFactory
+import com.tftcoach.app.data.remote.client.OpenAiSseClient
+import com.tftcoach.app.data.remote.client.UnifiedAiCoachClient
+import com.tftcoach.app.data.remote.model.AiRequest
+import com.tftcoach.app.data.remote.model.AiStreamEvent
+import com.tftcoach.app.data.remote.sync.DataSyncManager
+import com.tftcoach.app.data.remote.sync.SyncResult
+import com.tftcoach.app.data.remote.sync.TftMetaApiService
+import com.tftcoach.app.data.security.AiProvider
+import com.tftcoach.app.data.security.SecurePreferencesManager
+import java.io.File
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SseClientsAndSyncTest {
+
+    private lateinit var context: Context
+    private lateinit var server: MockWebServer
+    private lateinit var database: AppDatabase
+    private lateinit var securePrefs: SecurePreferencesManager
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        server = MockWebServer()
+        server.start()
+        database = AppDatabase.createInMemoryForTesting(context)
+        val backingPrefs = context.getSharedPreferences("test_secure_prefs", Context.MODE_PRIVATE)
+        backingPrefs.edit().clear().commit()
+        securePrefs = SecurePreferencesManager(backingPrefs)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        server.shutdown()
+        File(context.cacheDir, DataSyncManager.CACHE_FILE_NAME).delete()
+    }
+
+    @Test
+    fun geminiSseClient_streamsChunksWithHeaderAuthAndCompletes() = runTest {
+        val sseBody = buildString {
+            append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Len cap 8 ngay. \"}]}}]}\n\n")
+            append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Roll tim Ahri 2 sao!\"}]}}]}\n\n")
+        }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(sseBody)
+        )
+
+        val client = GeminiSseClient(baseUrl = server.url("/").toString())
+        val events = client.streamCompletion(
+            request = AiRequest(
+                systemPrompt = "Ban la HLV TFT.",
+                userPrompt = "Stage 4-2, 52 vang."
+            ),
+            apiKey = "test-gemini-secret-key",
+            model = "gemini-2.5-flash"
+        ).toList()
+
+        val recorded = server.takeRequest()
+        assertEquals("test-gemini-secret-key", recorded.getHeader("x-goog-api-key"))
+        assertFalse(
+            "API key must never appear in request URL",
+            recorded.path.orEmpty().contains("test-gemini-secret-key")
+        )
+        assertTrue(recorded.path.orEmpty().contains("gemini-2.5-flash:streamGenerateContent?alt=sse"))
+
+        val chunks = events.filterIsInstance<AiStreamEvent.TextChunk>().map { it.text }
+        val completed = events.filterIsInstance<AiStreamEvent.Completed>().single()
+        assertEquals(listOf("Len cap 8 ngay. ", "Roll tim Ahri 2 sao!"), chunks)
+        assertEquals("Len cap 8 ngay. Roll tim Ahri 2 sao!", completed.fullText)
+    }
+
+    @Test
+    fun openAiSseClient_streamsDeltasAndStopsAtDoneSentinel() = runTest {
+        val sseBody = buildString {
+            append("data: {\"choices\":[{\"delta\":{\"content\":\"Giu 50 vang. \"}}]}\n\n")
+            append("data: {\"choices\":[{\"delta\":{\"content\":\"Ghep Blue Buff cho carry!\"}}]}\n\n")
+            append("data: [DONE]\n\n")
+        }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(sseBody)
+        )
+
+        val client = OpenAiSseClient(baseUrl = server.url("/").toString())
+        val events = client.streamCompletion(
+            request = AiRequest(
+                systemPrompt = "Ban la HLV TFT.",
+                userPrompt = "Stage 3-2, 48 vang."
+            ),
+            apiKey = "sk-test-openai-key",
+            model = "gpt-4o-mini"
+        ).toList()
+
+        val recorded = server.takeRequest()
+        assertEquals("Bearer sk-test-openai-key", recorded.getHeader("Authorization"))
+        assertEquals("/v1/chat/completions", recorded.path)
+
+        val chunks = events.filterIsInstance<AiStreamEvent.TextChunk>().map { it.text }
+        val completed = events.filterIsInstance<AiStreamEvent.Completed>().single()
+        assertEquals(listOf("Giu 50 vang. ", "Ghep Blue Buff cho carry!"), chunks)
+        assertEquals("Giu 50 vang. Ghep Blue Buff cho carry!", completed.fullText)
+    }
+
+    @Test
+    fun unifiedClient_routesBySelectedProviderAndGuardsMissingKey() = runTest {
+        val geminiClient = GeminiSseClient(baseUrl = server.url("/").toString())
+        val openAiClient = OpenAiSseClient(baseUrl = server.url("/").toString())
+        val unified = UnifiedAiCoachClient(securePrefs, geminiClient, openAiClient)
+
+        // Missing key must fail fast without network call
+        val missingKeyEvents = unified.streamAdvice(AiRequest("sys", "user")).toList()
+        assertEquals(1, missingKeyEvents.size)
+        assertTrue(missingKeyEvents.first() is AiStreamEvent.Error)
+        assertEquals(0, server.requestCount)
+
+        // Configure OpenAI key & switch provider
+        securePrefs.setProvider(AiProvider.OPENAI)
+        securePrefs.setApiKey(AiProvider.OPENAI, "sk-live-test")
+        securePrefs.setRankTier(RankTier.DIAMOND)
+        assertTrue(securePrefs.currentSettings.hasActiveProviderKey)
+        assertTrue(securePrefs.currentSettings.isHighEloCoachEnabled)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"choices":[{"message":{"role":"assistant","content":"{\"lessons\":[]}"}}]}""")
+        )
+        val completion = unified.completeStructured(
+            AiRequest(systemPrompt = "Return JSON", userPrompt = "Analyze", expectJson = true)
+        )
+        assertTrue(completion.isSuccess)
+        assertEquals("""{"lessons":[]}""", completion.getOrThrow())
+    }
+
+    @Test
+    fun dataSyncManager_syncsRoomAtomicallyCachesJsonAndFallsBackOffline() = runTest {
+        val patchJson = """
+            {
+              "patch_version": "14.24",
+              "champions": [
+                {
+                  "id": "TFT_Jinx",
+                  "name": "Jinx",
+                  "cost": 5,
+                  "traits": ["Rebel", "Ambusher"],
+                  "skill_desc": "Cycles between weapons and fires Super Mega Death Rocket.",
+                  "mana_start": 0,
+                  "mana_max": 60
+                }
+              ],
+              "items": [
+                {
+                  "id": "TFT_Item_BFSword",
+                  "name": "Kiem B.F.",
+                  "recipe": [],
+                  "stats_desc": "+10% AD",
+                  "is_component": true
+                }
+              ],
+              "meta_comps": [
+                {
+                  "comp_id": "rebel_jinx_9",
+                  "comp_name": "Rebel Fast 9",
+                  "tier": "S",
+                  "core_champions": ["TFT_Jinx", "TFT_Illaoi"],
+                  "bis_items": { "TFT_Jinx": ["Spear of Shojin", "Infinity Edge"] },
+                  "roll_level": 9,
+                  "avg_placement": 3.55
+                }
+              ]
+            }
+        """.trimIndent()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(patchJson))
+
+        val apiService = NetworkClientFactory.createRetrofit(
+            baseUrl = server.url("/").toString()
+        ).create(TftMetaApiService::class.java)
+
+        val syncManager = DataSyncManager(
+            context = context,
+            database = database,
+            securePrefs = securePrefs,
+            apiService = apiService,
+            clockMillis = { 1_735_000_000_000L },
+            allowCleartextForTesting = true
+        )
+
+        val url = server.url("/tft_patch_data.json").toString()
+        val firstResult = syncManager.syncMetaData(customUrl = url)
+        assertTrue("Expected SyncResult.Success but got $firstResult", firstResult is SyncResult.Success)
+        val success = firstResult as SyncResult.Success
+        assertEquals("14.24", success.patchVersion)
+        assertEquals(1, success.championsCount)
+        assertEquals(1, success.itemsCount)
+        assertEquals(1, success.compsCount)
+        assertTrue(syncManager.hasLocalCache())
+        assertEquals("14.24", securePrefs.currentSettings.activePatchVersion)
+        assertEquals(9, database.championDao().getById("TFT_Jinx")?.poolSize)
+
+        // Simulate server outage -> DataSyncManager must gracefully hydrate from cached JSON
+        server.enqueue(MockResponse().setResponseCode(503))
+        val offlineResult = syncManager.syncMetaData(customUrl = url)
+        assertTrue(offlineResult is SyncResult.LoadedFromCache)
+        assertEquals("14.24", (offlineResult as SyncResult.LoadedFromCache).patchVersion)
+    }
+}

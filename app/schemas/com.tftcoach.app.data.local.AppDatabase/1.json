@@ -1,0 +1,533 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "02abb2353efe593a799a3944b9d43df1",
+    "entities": [
+      {
+        "tableName": "champions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `cost` INTEGER NOT NULL, `traits_json` TEXT NOT NULL, `skill_desc` TEXT NOT NULL, `mana_start` INTEGER NOT NULL, `mana_max` INTEGER NOT NULL, `pool_size` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cost",
+            "columnName": "cost",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "traits",
+            "columnName": "traits_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skillDesc",
+            "columnName": "skill_desc",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "manaStart",
+            "columnName": "mana_start",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "manaMax",
+            "columnName": "mana_max",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "poolSize",
+            "columnName": "pool_size",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_champions_name",
+            "unique": false,
+            "columnNames": [
+              "name"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_champions_name` ON `${TABLE_NAME}` (`name`)"
+          },
+          {
+            "name": "index_champions_cost",
+            "unique": false,
+            "columnNames": [
+              "cost"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_champions_cost` ON `${TABLE_NAME}` (`cost`)"
+          }
+        ]
+      },
+      {
+        "tableName": "items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `recipe_json` TEXT NOT NULL, `stats_desc` TEXT NOT NULL, `is_component` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipe",
+            "columnName": "recipe_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statsDesc",
+            "columnName": "stats_desc",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isComponent",
+            "columnName": "is_component",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_items_name",
+            "unique": false,
+            "columnNames": [
+              "name"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_items_name` ON `${TABLE_NAME}` (`name`)"
+          },
+          {
+            "name": "index_items_is_component",
+            "unique": false,
+            "columnNames": [
+              "is_component"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_items_is_component` ON `${TABLE_NAME}` (`is_component`)"
+          }
+        ]
+      },
+      {
+        "tableName": "meta_comps",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comp_id` TEXT NOT NULL, `patch_version` TEXT NOT NULL, `comp_name` TEXT NOT NULL, `tier` TEXT NOT NULL, `core_champions_json` TEXT NOT NULL, `bis_items_json` TEXT NOT NULL, `roll_level` INTEGER NOT NULL, `avg_placement` REAL NOT NULL, PRIMARY KEY(`comp_id`))",
+        "fields": [
+          {
+            "fieldPath": "compId",
+            "columnName": "comp_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "patchVersion",
+            "columnName": "patch_version",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "compName",
+            "columnName": "comp_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tier",
+            "columnName": "tier",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coreChampions",
+            "columnName": "core_champions_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bisItems",
+            "columnName": "bis_items_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rollLevel",
+            "columnName": "roll_level",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avgPlacement",
+            "columnName": "avg_placement",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comp_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_meta_comps_patch_version_tier_avg_placement",
+            "unique": false,
+            "columnNames": [
+              "patch_version",
+              "tier",
+              "avg_placement"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meta_comps_patch_version_tier_avg_placement` ON `${TABLE_NAME}` (`patch_version`, `tier`, `avg_placement`)"
+          },
+          {
+            "name": "index_meta_comps_comp_name",
+            "unique": false,
+            "columnNames": [
+              "comp_name"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_meta_comps_comp_name` ON `${TABLE_NAME}` (`comp_name`)"
+          }
+        ]
+      },
+      {
+        "tableName": "match_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`match_id` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `patch_version` TEXT NOT NULL, `user_rank` TEXT NOT NULL, `final_placement` INTEGER NOT NULL, `comp_played` TEXT NOT NULL, `is_analyzed` INTEGER NOT NULL, PRIMARY KEY(`match_id`))",
+        "fields": [
+          {
+            "fieldPath": "matchId",
+            "columnName": "match_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "patchVersion",
+            "columnName": "patch_version",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userRank",
+            "columnName": "user_rank",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "finalPlacement",
+            "columnName": "final_placement",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "compPlayed",
+            "columnName": "comp_played",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isAnalyzed",
+            "columnName": "is_analyzed",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "match_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_match_history_timestamp",
+            "unique": false,
+            "columnNames": [
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_match_history_timestamp` ON `${TABLE_NAME}` (`timestamp`)"
+          },
+          {
+            "name": "index_match_history_is_analyzed_final_placement",
+            "unique": false,
+            "columnNames": [
+              "is_analyzed",
+              "final_placement"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_match_history_is_analyzed_final_placement` ON `${TABLE_NAME}` (`is_analyzed`, `final_placement`)"
+          },
+          {
+            "name": "index_match_history_patch_version",
+            "unique": false,
+            "columnNames": [
+              "patch_version"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_match_history_patch_version` ON `${TABLE_NAME}` (`patch_version`)"
+          }
+        ]
+      },
+      {
+        "tableName": "round_snapshots",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`snapshot_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `match_id` TEXT NOT NULL, `stage` TEXT NOT NULL, `gold` INTEGER NOT NULL, `level` INTEGER NOT NULL, `hp` INTEGER NOT NULL, `board_json` TEXT NOT NULL, `bench_json` TEXT NOT NULL, `items_json` TEXT NOT NULL, `contested_count` INTEGER NOT NULL, FOREIGN KEY(`match_id`) REFERENCES `match_history`(`match_id`) ON UPDATE CASCADE ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "snapshotId",
+            "columnName": "snapshot_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "matchId",
+            "columnName": "match_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stage",
+            "columnName": "stage",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gold",
+            "columnName": "gold",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "level",
+            "columnName": "level",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hp",
+            "columnName": "hp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "board",
+            "columnName": "board_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bench",
+            "columnName": "bench_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "items",
+            "columnName": "items_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contestedCount",
+            "columnName": "contested_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "snapshot_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_round_snapshots_match_id",
+            "unique": false,
+            "columnNames": [
+              "match_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_round_snapshots_match_id` ON `${TABLE_NAME}` (`match_id`)"
+          },
+          {
+            "name": "index_round_snapshots_match_id_stage",
+            "unique": false,
+            "columnNames": [
+              "match_id",
+              "stage"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_round_snapshots_match_id_stage` ON `${TABLE_NAME}` (`match_id`, `stage`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "match_history",
+            "onDelete": "CASCADE",
+            "onUpdate": "CASCADE",
+            "columns": [
+              "match_id"
+            ],
+            "referencedColumns": [
+              "match_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "ai_lessons",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`lesson_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `patch_version` TEXT NOT NULL, `rank_tier` TEXT NOT NULL, `trigger_context` TEXT NOT NULL, `lesson_rule` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `weight` REAL NOT NULL, `source_match_id` TEXT, FOREIGN KEY(`source_match_id`) REFERENCES `match_history`(`match_id`) ON UPDATE CASCADE ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "lessonId",
+            "columnName": "lesson_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "patchVersion",
+            "columnName": "patch_version",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rankTier",
+            "columnName": "rank_tier",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "triggerContext",
+            "columnName": "trigger_context",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lessonRule",
+            "columnName": "lesson_rule",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weight",
+            "columnName": "weight",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceMatchId",
+            "columnName": "source_match_id",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "lesson_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ai_lessons_patch_version_rank_tier_trigger_context_weight",
+            "unique": false,
+            "columnNames": [
+              "patch_version",
+              "rank_tier",
+              "trigger_context",
+              "weight"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ai_lessons_patch_version_rank_tier_trigger_context_weight` ON `${TABLE_NAME}` (`patch_version`, `rank_tier`, `trigger_context`, `weight`)"
+          },
+          {
+            "name": "index_ai_lessons_source_match_id",
+            "unique": false,
+            "columnNames": [
+              "source_match_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ai_lessons_source_match_id` ON `${TABLE_NAME}` (`source_match_id`)"
+          },
+          {
+            "name": "index_ai_lessons_patch_version_trigger_context_lesson_rule",
+            "unique": true,
+            "columnNames": [
+              "patch_version",
+              "trigger_context",
+              "lesson_rule"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_lessons_patch_version_trigger_context_lesson_rule` ON `${TABLE_NAME}` (`patch_version`, `trigger_context`, `lesson_rule`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "match_history",
+            "onDelete": "SET NULL",
+            "onUpdate": "CASCADE",
+            "columns": [
+              "source_match_id"
+            ],
+            "referencedColumns": [
+              "match_id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '02abb2353efe593a799a3944b9d43df1')"
+    ]
+  }
+}

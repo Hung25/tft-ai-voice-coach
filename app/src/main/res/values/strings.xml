@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TFT AI Voice Coach</string>
+    <string name="notification_channel_coach_name">TFT Coach Service</string>
+    <string name="notification_channel_coach_desc">Trạng thái chạy nền HLV Giọng nói Đấu Trường Chân Lý (Chỉ đọc màn hình)</string>
+</resources>

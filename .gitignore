@@ -1,0 +1,31 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Files for the ART/Dalvik VM
+*.class
+
+# Java / Kotlin / Gradle
+bin/
+gen/
+out/
+build/
+.gradle/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration & secrets
+local.properties
+*.jks
+*.keystore
+keystore.properties
+.env
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/
+.kotlin/
