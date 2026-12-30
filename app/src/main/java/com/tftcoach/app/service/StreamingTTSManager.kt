@@ -10,10 +10,18 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 sealed interface TtsState {
     data object Initializing : TtsState
@@ -48,13 +56,18 @@ internal interface TtsUtteranceCallback {
  *   waiting for the full LLM response.
  * - Supports instant preemption via [speakUrgent] using [TextToSpeech.QUEUE_FLUSH] for < 50ms
  *   local alerts from FastBrainEngine.
- * - Publishes [currentSubtitle] synchronized with utterance playback for the Floating Overlay.
+ * - Publishes ephemeral [currentSubtitle] synchronized with utterance playback that automatically
+ *   clears a few seconds after speech ends so floating overlays never stay cluttered, while
+ *   retaining [lastSpokenText] for the Dashboard history card.
  */
 class StreamingTTSManager @VisibleForTesting internal constructor(
     private val sentenceBuffer: SentenceStreamBuffer,
     private val initialSpeechRate: Float,
     private val initialPitch: Float,
-    private val engineFactory: (onInitialized: (Boolean, TtsEngineAdapter?) -> Unit, callback: TtsUtteranceCallback) -> Unit
+    private val engineFactory: (onInitialized: (Boolean, TtsEngineAdapter?) -> Unit, callback: TtsUtteranceCallback) -> Unit,
+    private val subtitleAutoHideDelayMs: Long = DEFAULT_SUBTITLE_AUTO_HIDE_MS,
+    private val subtitleMaxLifetimeMs: Long = DEFAULT_SUBTITLE_MAX_LIFETIME_MS,
+    timerDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     constructor(
         context: Context,
@@ -79,6 +92,8 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
     private val utteranceCounter = AtomicLong(0L)
     private val utteranceTexts = ConcurrentHashMap<String, String>()
     private val pendingBeforeInit = ArrayDeque<QueuedSpeech>()
+    private val timerScope = CoroutineScope(SupervisorJob() + timerDispatcher)
+    private var subtitleHideJob: Job? = null
 
     @Volatile
     private var engine: TtsEngineAdapter? = null
@@ -98,6 +113,9 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
     private val _currentSubtitle = MutableStateFlow("")
     val currentSubtitle: StateFlow<String> = _currentSubtitle.asStateFlow()
 
+    private val _lastSpokenText = MutableStateFlow("")
+    val lastSpokenText: StateFlow<String> = _lastSpokenText.asStateFlow()
+
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
@@ -107,7 +125,7 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
                 if (released.get()) return
                 _isSpeaking.value = true
                 utteranceTexts[utteranceId]?.let { spoken ->
-                    _currentSubtitle.value = spoken
+                    publishActiveSubtitle(spoken, scheduleFallbackMs = subtitleMaxLifetimeMs)
                 }
             }
 
@@ -115,6 +133,7 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
                 utteranceTexts.remove(utteranceId)
                 if (utteranceTexts.isEmpty()) {
                     _isSpeaking.value = false
+                    scheduleSubtitleAutoHide(subtitleAutoHideDelayMs)
                 }
             }
 
@@ -122,6 +141,7 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
                 utteranceTexts.remove(utteranceId)
                 if (utteranceTexts.isEmpty()) {
                     _isSpeaking.value = false
+                    scheduleSubtitleAutoHide(subtitleAutoHideDelayMs)
                 }
             }
         }
@@ -170,6 +190,17 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
                 engine?.setSpeechRateAndPitch(speechRate, pitch)
             }
         }
+    }
+
+    /**
+     * Immediately hides the active floating subtitle pill without altering [lastSpokenText].
+     */
+    fun clearCurrentSubtitle() {
+        synchronized(lock) {
+            subtitleHideJob?.cancel()
+            subtitleHideJob = null
+        }
+        _currentSubtitle.value = ""
     }
 
     /**
@@ -252,12 +283,15 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
         sentenceBuffer.clear()
         utteranceTexts.clear()
         synchronized(lock) {
+            subtitleHideJob?.cancel()
+            subtitleHideJob = null
             pendingBeforeInit.clear()
             if (!released.get()) {
                 engine?.stop()
             }
         }
         _isSpeaking.value = false
+        _currentSubtitle.value = ""
     }
 
     /**
@@ -269,15 +303,42 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
         utteranceTexts.clear()
         val engineToShutdown: TtsEngineAdapter?
         synchronized(lock) {
+            subtitleHideJob?.cancel()
+            subtitleHideJob = null
             pendingBeforeInit.clear()
             isEngineReady = false
             engineToShutdown = engine
             engine = null
         }
+        timerScope.cancel()
         engineToShutdown?.stop()
         engineToShutdown?.shutdown()
         _isSpeaking.value = false
+        _currentSubtitle.value = ""
         _ttsState.value = TtsState.Released
+    }
+
+    private fun publishActiveSubtitle(text: String, scheduleFallbackMs: Long) {
+        _currentSubtitle.value = text
+        _lastSpokenText.value = text
+        scheduleSubtitleAutoHide(scheduleFallbackMs)
+    }
+
+    private fun scheduleSubtitleAutoHide(delayMs: Long) {
+        if (released.get() || delayMs <= 0L) return
+        synchronized(lock) {
+            subtitleHideJob?.cancel()
+            if (released.get()) return
+            subtitleHideJob = timerScope.launch {
+                delay(delayMs)
+                if (!released.get() && utteranceTexts.isEmpty()) {
+                    _currentSubtitle.value = ""
+                } else if (!released.get() && delayMs >= subtitleMaxLifetimeMs) {
+                    // Safety clear if an OEM TTS engine never delivered onDone
+                    _currentSubtitle.value = ""
+                }
+            }
+        }
     }
 
     private fun enqueueOrSpeak(cleanText: String, queueMode: Int) {
@@ -292,7 +353,7 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
                     pendingBeforeInit.removeFirst()
                 }
                 pendingBeforeInit.addLast(QueuedSpeech(cleanText, queueMode))
-                _currentSubtitle.value = cleanText
+                publishActiveSubtitle(cleanText, scheduleFallbackMs = subtitleMaxLifetimeMs)
                 readyToDispatch = false
             } else {
                 readyToDispatch = true
@@ -309,12 +370,13 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
         if (released.get()) return
         val utteranceId = "tft_utt_${utteranceCounter.incrementAndGet()}"
         utteranceTexts[utteranceId] = text
-        _currentSubtitle.value = text
+        publishActiveSubtitle(text, scheduleFallbackMs = subtitleMaxLifetimeMs)
         val result = currentEngine.speak(text, queueMode, utteranceId)
         if (result == TextToSpeech.ERROR) {
             utteranceTexts.remove(utteranceId)
             if (utteranceTexts.isEmpty()) {
                 _isSpeaking.value = false
+                scheduleSubtitleAutoHide(subtitleAutoHideDelayMs)
             }
         }
     }
@@ -322,6 +384,8 @@ class StreamingTTSManager @VisibleForTesting internal constructor(
     companion object {
         val VIETNAMESE_LOCALE: Locale = Locale("vi", "VN")
         private const val MAX_PENDING_UTTERANCES: Int = 8
+        const val DEFAULT_SUBTITLE_AUTO_HIDE_MS: Long = 3_500L
+        const val DEFAULT_SUBTITLE_MAX_LIFETIME_MS: Long = 8_500L
 
         private fun createAndroidTtsAdapter(
             appContext: Context,

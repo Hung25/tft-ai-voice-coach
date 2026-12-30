@@ -1,10 +1,13 @@
 package com.tftcoach.app.ui.overlay
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +21,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -68,33 +76,46 @@ data class OverlayBubbleState(
 )
 
 /**
- * Lightweight Liquid Glass Floating Coach Bubble + 1-line subtitle pill.
+ * Ultra-compact Liquid Glass Floating Coach Orb + auto-hiding subtitle pill + 1-tap quick menu.
  *
- * Uses translucent alpha surfaces + subtle gradient glass rim (NO heavy RenderEffect blur shader)
- * so TFT Mobile keeps maximum FPS on every Android 8-15 device.
- *
- * Gestures on the bubble:
- * - **Tap:** Toggle Coach Active / Paused
- * - **Long-Press & Hold (>= 350ms):** Activate Semi-Auto Scouting ("Đang soi bài") until released
- * - **Drag:** Smoothly reposition bubble via WindowManager delta callbacks
+ * Designed to stay completely out of the way during TFT Mobile gameplay:
+ * - **Idle:** Only the tiny 46dp translucent orb is shown (ZERO sticky idle banner!).
+ * - **Speaking:** Compact subtitle pill fades in while voice plays, auto-fades out ~3.5s after
+ *   speech ends, and can be dismissed immediately with 1 tap.
+ * - **Tap Orb:** Toggles a compact 1-tap quick control bar (`AI`, `Soi`, `Tạm dừng/Bật`, `Ẩn`)
+ *   that auto-collapses after 4 seconds of inactivity.
+ * - **Long-Press & Hold (>= 400ms):** Instant hold-to-scout ("Đang soi bài") until released.
+ * - **Drag:** Smoothly reposition orb via WindowManager delta callbacks.
  */
 @Composable
 fun FloatingCoachBubble(
     state: OverlayBubbleState,
     onTapToggleCoach: () -> Unit,
     onScoutingHoldChanged: (Boolean) -> Unit,
+    onToggleScouting: () -> Unit,
+    onAskAiNow: () -> Unit,
+    onDismissSubtitle: () -> Unit,
+    onHideOverlay: () -> Unit,
     onDragDelta: (dx: Float, dy: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val latestOnTap by rememberUpdatedState(onTapToggleCoach)
     val latestOnHold by rememberUpdatedState(onScoutingHoldChanged)
     val latestOnDrag by rememberUpdatedState(onDragDelta)
 
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val coroutineScope = rememberCoroutineScope()
     var isHoldingLocal by remember { mutableStateOf(false) }
+    var isQuickMenuExpanded by remember { mutableStateOf(false) }
 
     val scoutingActive = state.isScoutingMode || isHoldingLocal
+
+    // Auto-collapse quick action strip after 4 seconds so it never obstructs gameplay
+    LaunchedEffect(isQuickMenuExpanded) {
+        if (isQuickMenuExpanded) {
+            delay(QUICK_MENU_AUTO_COLLAPSE_MS)
+            isQuickMenuExpanded = false
+        }
+    }
 
     val accentColor = when {
         scoutingActive -> AmberScout
@@ -111,28 +132,28 @@ fun FloatingCoachBubble(
         )
     )
 
+    // Only show pill during active speech or active scouting — NEVER leave idle/paused text stuck!
     val pillText = when {
-        scoutingActive -> "Đang soi bài đối thủ..."
-        !state.isCoachingActive -> "HLV tạm dừng"
+        isQuickMenuExpanded -> ""
+        scoutingActive -> "Đang soi bài..."
         state.subtitleText.isNotBlank() -> state.subtitleText
-        state.isPrefetching -> "Đang đón đầu chiến thuật..."
         else -> ""
     }
 
     Row(
         modifier = modifier.padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Ultra-compact 52dp Liquid Glass Bubble
+        // Ultra-compact 46dp Liquid Glass Orb
         Box(
             modifier = Modifier
-                .size(52.dp)
+                .size(46.dp)
                 .clip(CircleShape)
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xD6152238),
+                            Color(0xCC152238),
                             GlassSurface
                         )
                     )
@@ -151,6 +172,7 @@ fun FloatingCoachBubble(
                             if (!isDragging) {
                                 holdTriggered = true
                                 isHoldingLocal = true
+                                isQuickMenuExpanded = false
                                 latestOnHold(true)
                             }
                         }
@@ -188,7 +210,7 @@ fun FloatingCoachBubble(
                                 isHoldingLocal = false
                                 latestOnHold(false)
                             } else if (!isDragging) {
-                                latestOnTap()
+                                isQuickMenuExpanded = !isQuickMenuExpanded
                             }
                         }
                     }
@@ -203,19 +225,20 @@ fun FloatingCoachBubble(
                 },
                 contentDescription = "TFT AI Voice Coach",
                 tint = accentColor,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(21.dp)
             )
 
-            // Tiny status indicator dot
+            // Tiny live indicator dot
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(8.dp)
+                    .padding(7.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(
                         when {
                             scoutingActive -> AmberScout
+                            state.isPrefetching -> HextechGold
                             state.isCoachingActive -> EmeraldSuccess
                             else -> TextSecondary
                         }
@@ -223,7 +246,73 @@ fun FloatingCoachBubble(
             )
         }
 
-        // Single-line translucent Liquid Glass subtitle pill synced with TTS speech
+        // 1-Tap Quick Control Bar (expands on orb tap, auto-collapses after 4s)
+        AnimatedVisibility(
+            visible = isQuickMenuExpanded,
+            enter = fadeIn() + expandHorizontally(),
+            exit = fadeOut() + shrinkHorizontally()
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xE00D1524))
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(listOf(GlassBorderLight, GlassBorderSubtle)),
+                        shape = RoundedCornerShape(22.dp)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                QuickOrbChip(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "AI",
+                    tint = HextechGold,
+                    onClick = {
+                        isQuickMenuExpanded = false
+                        onAskAiNow()
+                    }
+                )
+                QuickOrbChip(
+                    icon = Icons.Rounded.RemoveRedEye,
+                    label = if (state.isScoutingMode) "Xong" else "Soi",
+                    tint = if (state.isScoutingMode) AmberScout else ArcaneCyan,
+                    onClick = {
+                        isQuickMenuExpanded = false
+                        onToggleScouting()
+                    }
+                )
+                QuickOrbChip(
+                    icon = if (state.isCoachingActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    label = if (state.isCoachingActive) "Tạm" else "Bật",
+                    tint = if (state.isCoachingActive) TextPrimary else EmeraldSuccess,
+                    onClick = {
+                        isQuickMenuExpanded = false
+                        onTapToggleCoach()
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            isQuickMenuExpanded = false
+                            onHideOverlay()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Ẩn bong bóng",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+
+        // Ephemeral auto-hiding subtitle pill (tap to dismiss immediately!)
         AnimatedVisibility(
             visible = pillText.isNotEmpty(),
             enter = fadeIn(),
@@ -231,33 +320,35 @@ fun FloatingCoachBubble(
         ) {
             Row(
                 modifier = Modifier
-                    .widthIn(max = 260.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .widthIn(max = 220.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(GlassSurface)
                     .border(
                         width = 1.dp,
                         brush = Brush.linearGradient(listOf(GlassBorderLight, GlassBorderSubtle)),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .clickable(enabled = !scoutingActive) { onDismissSubtitle() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (state.contestedOpponentsCount > 0) {
                     Text(
                         text = "${state.contestedOpponentsCount} tranh",
                         color = CrimsonAlert,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                 }
                 Text(
                     text = pillText,
                     color = if (scoutingActive) AmberScout else TextPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -265,4 +356,37 @@ fun FloatingCoachBubble(
     }
 }
 
-private const val HOLD_TO_SCOUT_DELAY_MS: Long = 350L
+@Composable
+private fun QuickOrbChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0x28FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+private const val HOLD_TO_SCOUT_DELAY_MS: Long = 400L
+private const val QUICK_MENU_AUTO_COLLAPSE_MS: Long = 4_000L

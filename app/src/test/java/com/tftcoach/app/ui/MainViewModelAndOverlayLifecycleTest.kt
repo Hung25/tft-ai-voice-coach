@@ -241,6 +241,19 @@ class MainViewModelAndOverlayLifecycleTest {
             )
         )
 
+        val fakeDiscoverer = object : com.tftcoach.app.data.remote.client.AiModelDiscoverer {
+            override suspend fun discoverAndVerifyModel(
+                provider: AiProvider,
+                apiKey: String,
+                preferredModel: String?
+            ): com.tftcoach.app.data.remote.client.ModelDiscoveryResult =
+                com.tftcoach.app.data.remote.client.ModelDiscoveryResult.Success(
+                    selectedModel = "gpt-4.1-mini",
+                    latencyMs = 185L,
+                    availableModels = listOf("gpt-4.1-mini", "gpt-4o-mini")
+                )
+        }
+
         val vm = MainViewModel(
             database = database,
             securePrefs = securePrefs,
@@ -248,11 +261,12 @@ class MainViewModelAndOverlayLifecycleTest {
             ttsManager = ttsManager,
             captureCoordinator = coordinator,
             sessionOrchestrator = orchestrator,
+            modelDiscoveryService = fakeDiscoverer,
             ioDispatcher = testDispatcher
         )
         advanceUntilIdle()
 
-        // Settings updates: API Key stored encrypted, Rank -> Diamond auto-enables High-Elo
+        // Settings updates: saving API Key automatically discovers & selects fastest working model!
         vm.selectProvider(AiProvider.OPENAI)
         vm.saveApiKey(AiProvider.OPENAI, "sk-ui-secret-test")
         vm.selectRankTier(RankTier.DIAMOND)
@@ -260,6 +274,10 @@ class MainViewModelAndOverlayLifecycleTest {
 
         assertEquals(AiProvider.OPENAI, vm.uiState.value.settings.provider)
         assertTrue(vm.uiState.value.settings.hasOpenAiKey)
+        assertEquals("gpt-4.1-mini", vm.uiState.value.settings.openAiModel)
+        assertTrue(vm.uiState.value.activeDiscoveredModels.contains("gpt-4.1-mini"))
+        assertFalse(vm.uiState.value.activeDiscoveredModels.contains("whisper-1"))
+        assertNotNull(vm.uiState.value.verifiedModelStatus)
         assertTrue(vm.uiState.value.settings.isHighEloCoachEnabled)
 
         // Manual scouting toggle from Dashboard/PiP updates coordinator & auto-resumes coaching

@@ -215,7 +215,8 @@ class GeminiSseClient(
         model: String,
         streaming: Boolean
     ): Request {
-        val encodedModel = URLEncoder.encode(model.trim(), StandardCharsets.UTF_8.name())
+        val cleanModel = model.trim().removePrefix("models/")
+        val encodedModel = URLEncoder.encode(cleanModel, StandardCharsets.UTF_8.name())
         val action = if (streaming) "streamGenerateContent?alt=sse" else "generateContent"
         val url = "${baseUrl.trimEnd('/')}/v1beta/models/$encodedModel:$action"
 
@@ -258,7 +259,9 @@ class GeminiSseClient(
         if (parts.isEmpty()) return ""
         return buildString {
             parts.forEach { part ->
-                part.text?.let { append(it) }
+                if (part.thought != true) {
+                    part.text?.let { append(it) }
+                }
             }
         }
     }

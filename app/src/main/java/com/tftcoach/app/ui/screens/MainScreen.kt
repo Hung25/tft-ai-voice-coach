@@ -122,6 +122,7 @@ data class MainScreenCallbacks(
     val onSelectTargetComp: (MetaCompEntity?) -> Unit,
     val onSelectProvider: (AiProvider) -> Unit,
     val onSaveApiKey: (AiProvider, String) -> Unit,
+    val onDiscoverModel: (AiProvider) -> Unit,
     val onClearApiKey: (AiProvider) -> Unit,
     val onSaveModel: (AiProvider, String) -> Unit,
     val onSelectRankTier: (RankTier) -> Unit,
@@ -183,6 +184,7 @@ fun MainScreen(
                     hasNotificationPermission = hasNotificationPermission,
                     isPipSupported = isPipSupported,
                     callbacks = callbacks,
+                    onNavigateToSettings = { selectedTab = MainTab.SETTINGS },
                     onOpenFinishMatchDialog = { matchId, compName ->
                         placementDialogMatch = matchId to compName
                     }
@@ -222,6 +224,7 @@ private fun CoachDashboardTab(
     hasNotificationPermission: Boolean,
     isPipSupported: Boolean,
     callbacks: MainScreenCallbacks,
+    onNavigateToSettings: () -> Unit,
     onOpenFinishMatchDialog: (String, String) -> Unit
 ) {
     val isCaptureRunning = uiState.captureState is ScreenCaptureState.Running
@@ -274,6 +277,127 @@ private fun CoachDashboardTab(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+        }
+
+        // Quick-Setup Checklist (visible whenever API Key or Meta Data still needs 1-tap setup)
+        if (!uiState.settings.hasActiveProviderKey || uiState.metaComps.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = HextechSurface),
+                    border = BorderStroke(1.dp, AmberScout.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Thiết lập nhanh (2 bước trước khi vào trận)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = HextechGold
+                        )
+
+                        // Step 1: API Key & Auto Model
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.settings.hasActiveProviderKey) {
+                                        Icons.Rounded.CheckCircle
+                                    } else {
+                                        Icons.Rounded.WarningAmber
+                                    },
+                                    contentDescription = null,
+                                    tint = if (uiState.settings.hasActiveProviderKey) EmeraldSuccess else AmberScout,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "1. API Key AI & tự dò model",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = if (uiState.settings.hasActiveProviderKey) {
+                                            "Sẵn sàng: ${uiState.settings.activeModel}"
+                                        } else {
+                                            "Dán key Gemini miễn phí, app tự tìm model dùng được"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            if (!uiState.settings.hasActiveProviderKey) {
+                                TextButton(onClick = onNavigateToSettings) {
+                                    Text("Nhập Key", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        // Step 2: Meta Data Sync
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.metaComps.isNotEmpty()) {
+                                        Icons.Rounded.CheckCircle
+                                    } else {
+                                        Icons.Rounded.WarningAmber
+                                    },
+                                    contentDescription = null,
+                                    tint = if (uiState.metaComps.isNotEmpty()) EmeraldSuccess else AmberScout,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "2. Dữ liệu Tướng & Meta TFT",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = if (uiState.metaComps.isNotEmpty()) {
+                                            "Đã tải ${uiState.championsCount} tướng • ${uiState.metaComps.size} đội hình"
+                                        } else {
+                                            "Bấm 1 chạm để tải dữ liệu bản vá hiện tại"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            if (uiState.metaComps.isEmpty()) {
+                                OutlinedButton(
+                                    onClick = { callbacks.onSyncMetaData(null) },
+                                    enabled = !uiState.isSyncingMeta,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    if (uiState.isSyncingMeta) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Text("Đồng bộ")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -334,8 +458,8 @@ private fun CoachDashboardTab(
                                 )
                                 Text(
                                     text = when {
-                                        hasOverlayPermission -> "Bạn có thể dùng bong bóng kéo thả hoặc thu nhỏ PiP tùy thích."
-                                        isPipSupported -> "Không cần cấp quyền Overlay! Bấm \"Bắt đầu Coach\" rồi mở TFT Mobile — app tự thu nhỏ thành thẻ nổi ở góc màn hình kèm nút Tạm dừng, Soi bài, Hỏi AI."
+                                        hasOverlayPermission -> "Chạm bong bóng để mở nút Hỏi AI / Soi bài / Tạm dừng; phụ đề tự ẩn sau vài giây."
+                                        isPipSupported -> "Không cần cấp quyền Overlay! Bấm \"Bắt đầu Coach\" rồi mở TFT Mobile — app tự thu nhỏ thành thẻ nổi ở góc màn hình."
                                         else -> "Không cần cấp quyền Overlay! Lệnh đọc trực tiếp qua loa/tai nghe và điều khiển nhanh trên thanh thông báo."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -386,6 +510,17 @@ private fun CoachDashboardTab(
                             Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Thử loa")
+                        }
+                    }
+
+                    if (!isCaptureRunning && uiState.settings.hasActiveProviderKey) {
+                        OutlinedButton(
+                            onClick = callbacks.onRequestLiveAdvice,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = HextechGold, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Thử hỏi AI Coach ngay (${uiState.settings.activeModel})")
                         }
                     }
 
@@ -467,7 +602,7 @@ private fun CoachDashboardTab(
                         TtsState.Released -> "TTS: Đã tắt"
                     }
                     val apiStatusLabel = if (uiState.settings.hasActiveProviderKey) {
-                        "${uiState.settings.provider.displayName}: Đã cấu hình khóa"
+                        "${uiState.settings.provider.displayName}: ${uiState.settings.activeModel}"
                     } else {
                         "${uiState.settings.provider.displayName}: Chưa nhập API Key"
                     }
@@ -534,12 +669,13 @@ private fun CoachDashboardTab(
         // Live Telemetry & Subtitle Card
         item {
             val obs = uiState.sessionState.latestObservation
-            val deepLabel = when (val ds = uiState.sessionState.deepBrainState) {
+            val deepState = uiState.sessionState.deepBrainState
+            val deepLabel = when (deepState) {
                 DeepBrainState.Idle -> "Sẵn sàng"
-                is DeepBrainState.Prefetching -> "Đang đón đầu (${ds.stage})..."
-                is DeepBrainState.PrefetchedReady -> "Đã chuẩn bị lệnh (${ds.stage})"
+                is DeepBrainState.Prefetching -> "Đang đón đầu (${deepState.stage})..."
+                is DeepBrainState.PrefetchedReady -> "Đã chuẩn bị lệnh (${deepState.stage})"
                 is DeepBrainState.StreamingLive -> "Đang đọc trực tiếp..."
-                is DeepBrainState.Error -> "Lỗi AI: ${ds.message}"
+                is DeepBrainState.Error -> "Lỗi AI: ${deepState.message}"
             }
 
             Card(
@@ -563,7 +699,9 @@ private fun CoachDashboardTab(
                         Text(
                             text = deepLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = ArcaneCyan
+                            color = if (deepState is DeepBrainState.Error) CrimsonAlert else ArcaneCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -581,14 +719,17 @@ private fun CoachDashboardTab(
                         )
                     }
 
-                    if (uiState.sessionState.latestSubtitle.isNotBlank()) {
+                    val displayedAdvice = uiState.sessionState.latestSubtitle.ifBlank {
+                        uiState.sessionState.lastSpokenAdvice
+                    }
+                    if (displayedAdvice.isNotBlank()) {
                         Surface(
                             color = HextechSurfaceElevated,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "🎙 ${uiState.sessionState.latestSubtitle}",
+                                text = "🎙 $displayedAdvice",
                                 modifier = Modifier.padding(10.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -642,7 +783,7 @@ private fun CoachDashboardTab(
 
                     if (uiState.metaComps.isEmpty()) {
                         Text(
-                            text = "Chưa có dữ liệu Meta trong Room DB. Sang tab Cài đặt để bấm Đồng bộ dữ liệu Meta.",
+                            text = "Chưa có dữ liệu Meta trong Room DB. Bấm Đồng bộ ở bước 2 phía trên để tải ngay.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -685,12 +826,12 @@ private fun CoachDashboardTab(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Thao tác trên Bong bóng nổi trong game",
+                        text = "Cách dùng nhanh trong trận TFT Mobile",
                         style = MaterialTheme.typography.labelLarge,
                         color = HextechGold
                     )
                     Text(
-                        text = "• Chạm: Bật / tạm dừng giọng đọc HLV\n• Nhấn giữ: Bật chế độ Soi bài bán tự động — thả tay để AI phân tích đón đầu\n• Kéo thả: Di chuyển bong bóng gọn sang góc màn hình",
+                        text = "• Bong bóng nổi: Chạm để mở thanh nút nhanh (AI / Soi / Tạm dừng / Ẩn), tự thu gọn sau 4s; giữ tay để soi bài; kéo để di chuyển.\n• Phụ đề trên bong bóng: Tự biến mất sau ~3.5s khi đọc xong (hoặc chạm vào chữ để tắt ngay), không che màn hình game.\n• Thẻ PiP: Chạm vào thẻ để dùng 3 nút Tạm dừng / Soi bài / Hỏi AI, hoặc kéo sang cạnh màn hình để giấu tạm.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -788,7 +929,10 @@ private fun SettingsTab(
                     OutlinedTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
-                        label = { Text("Nhập API Key ${settings.provider.displayName}") },
+                        label = { Text("Dán API Key ${settings.provider.displayName}") },
+                        placeholder = {
+                            Text(if (settings.provider == AiProvider.GEMINI) "AIza..." else "sk-...")
+                        },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
@@ -800,13 +944,105 @@ private fun SettingsTab(
                                 callbacks.onSaveApiKey(settings.provider, apiKeyInput)
                                 apiKeyInput = ""
                             },
+                            enabled = !uiState.isDiscoveringModel && apiKeyInput.isNotBlank(),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Lưu khóa bảo mật")
+                            if (uiState.isDiscoveringModel) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Đang dò model...")
+                            } else {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Lưu & Dò model", fontWeight = FontWeight.Bold)
+                            }
                         }
                         if (hasCurrentKey) {
-                            OutlinedButton(onClick = { callbacks.onClearApiKey(settings.provider) }) {
+                            OutlinedButton(
+                                onClick = { callbacks.onClearApiKey(settings.provider) },
+                                enabled = !uiState.isDiscoveringModel
+                            ) {
                                 Text("Xóa khóa", color = CrimsonAlert)
+                            }
+                        }
+                    }
+
+                    if (uiState.isDiscoveringModel) {
+                        Text(
+                            text = "Đang kiểm tra khóa và tự động dò model nhanh nhất dùng được trên tài khoản của bạn...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ArcaneCyan
+                        )
+                    } else {
+                        uiState.verifiedModelStatus?.let { status ->
+                            Surface(
+                                color = EmeraldSuccess.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccess,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EmeraldSuccess,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        uiState.modelDiscoveryError?.let { errorMsg ->
+                            Surface(
+                                color = CrimsonAlert.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = errorMsg,
+                                    modifier = Modifier.padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrimsonAlert
+                                )
+                            }
+                        }
+                    }
+
+                    if (uiState.activeDiscoveredModels.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Model tìm thấy trên khóa này (chạm để chọn):",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ArcaneCyan
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                uiState.activeDiscoveredModels.forEach { candidateModel ->
+                                    FilterChip(
+                                        selected = settings.activeModel.equals(candidateModel, ignoreCase = true),
+                                        onClick = {
+                                            modelInput = candidateModel
+                                            callbacks.onSaveModel(settings.provider, candidateModel)
+                                        },
+                                        label = { Text(candidateModel, fontSize = 12.sp) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -816,15 +1052,29 @@ private fun SettingsTab(
                     OutlinedTextField(
                         value = modelInput,
                         onValueChange = { modelInput = it },
-                        label = { Text("Model (${settings.provider.defaultModel})") },
+                        label = { Text("Model đang dùng (mặc định: ${settings.provider.defaultModel})") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedButton(
-                        onClick = { callbacks.onSaveModel(settings.provider, modelInput) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Cập nhật Model")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { callbacks.onSaveModel(settings.provider, modelInput) },
+                            enabled = !uiState.isDiscoveringModel,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Lưu model")
+                        }
+                        if (hasCurrentKey) {
+                            OutlinedButton(
+                                onClick = { callbacks.onDiscoverModel(settings.provider) },
+                                enabled = !uiState.isDiscoveringModel,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Dò lại model")
+                            }
+                        }
                     }
                 }
             }

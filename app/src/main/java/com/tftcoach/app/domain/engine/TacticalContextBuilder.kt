@@ -401,6 +401,6 @@ class TacticalContextBuilder(
         private const val MAX_CHAMPION_SKILLS_IN_CONTEXT: Int = 6
         private const val MAX_SKILL_DESC_CHARS: Int = 110
         private const val MAX_ITEM_RECIPES_IN_CONTEXT: Int = 6
-        private const val MAX_VOICE_OUTPUT_TOKENS: Int = 120
+        private const val MAX_VOICE_OUTPUT_TOKENS: Int = 384
     }
 }

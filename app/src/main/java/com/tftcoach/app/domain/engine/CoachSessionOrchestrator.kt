@@ -42,6 +42,7 @@ data class CoachSessionUiState(
     val contestedSummary: ContestedPoolSummary = ContestedPoolSummary(),
     val deepBrainState: DeepBrainState = DeepBrainState.Idle,
     val latestSubtitle: String = "",
+    val lastSpokenAdvice: String = "",
     val recentAlerts: List<FastBrainAlert> = emptyList(),
     val snapshotsRecordedCount: Int = 0
 )
@@ -88,6 +89,7 @@ class CoachSessionOrchestrator(
     private var stateSyncJob: Job? = null
     private var activeMatchId: String? = null
     private var lastRecordedStage: String? = null
+    private var lastAutoAdvisedStage: String? = null
     private var lastKnownLevel: Int = 1
     private var lastKnownHp: Int = 100
 
@@ -104,6 +106,13 @@ class CoachSessionOrchestrator(
                 ttsManager.currentSubtitle.collect { subtitle ->
                     captureCoordinator.publishSubtitle(subtitle)
                     _sessionState.update { it.copy(latestSubtitle = subtitle) }
+                }
+            }
+            launch {
+                ttsManager.lastSpokenText.collect { spoken ->
+                    if (spoken.isNotBlank()) {
+                        _sessionState.update { it.copy(lastSpokenAdvice = spoken) }
+                    }
                 }
             }
             launch {
@@ -156,18 +165,34 @@ class CoachSessionOrchestrator(
 
     /**
      * Triggers an immediate live streaming tactical recommendation on demand.
+     * Works both mid-match (using live OCR state) and before the first TFT frame is captured
+     * (falling back to an opening-round plan tailored to the user's Rank & Target Comp).
      */
     fun requestLiveAdviceNow() {
-        val obs = _sessionState.value.latestObservation
-        if (obs == null) {
+        val liveObs = _sessionState.value.latestObservation
+        val observation = if (liveObs != null) {
+            liveObs
+        } else {
             captureCoordinator.requestImmediateCapture()
-            return
+            GameFrameObservation(
+                timestampMillis = clockMillis(),
+                stage = "2-1",
+                gold = 10,
+                level = 3,
+                hp = 100,
+                phase = GamePhase.PLANNING
+            )
+        }
+        val reason = if (liveObs != null) {
+            "Người chơi yêu cầu trực tiếp"
+        } else {
+            "Người chơi yêu cầu tư vấn nhanh định hướng đầu trận theo đội hình mục tiêu"
         }
         deepBrainEngine.streamLiveAdviceNow(
-            observation = obs,
+            observation = observation,
             contestedSummary = _sessionState.value.contestedSummary,
             targetComp = _sessionState.value.selectedTargetComp,
-            reason = "Người chơi yêu cầu trực tiếp"
+            reason = reason
         )
     }
 
@@ -206,6 +231,7 @@ class CoachSessionOrchestrator(
         synchronized(matchLock) {
             activeMatchId = null
             lastRecordedStage = null
+            lastAutoAdvisedStage = null
             lastKnownLevel = 1
             lastKnownHp = 100
         }
@@ -276,7 +302,25 @@ class CoachSessionOrchestrator(
                 reason = "Vào giao tranh (Combat Pre-fetch)"
             )
         } else if (obs.phase == GamePhase.PLANNING && event.isStageChanged) {
-            deepBrainEngine.deliverPrefetchedForPlanningRound(obs.stage)
+            val delivered = deepBrainEngine.deliverPrefetchedForPlanningRound(obs.stage)
+            val alreadyAdvisedThisStage = !stage.isNullOrBlank() &&
+                stage == synchronized(matchLock) { lastAutoAdvisedStage }
+            if (!delivered &&
+                !stage.isNullOrBlank() &&
+                !alreadyAdvisedThisStage &&
+                captureCoordinator.isCoachingActive.value &&
+                securePrefs.currentSettings.hasActiveProviderKey
+            ) {
+                synchronized(matchLock) { lastAutoAdvisedStage = stage }
+                deepBrainEngine.streamLiveAdviceNow(
+                    observation = obs,
+                    contestedSummary = _sessionState.value.contestedSummary,
+                    targetComp = _sessionState.value.selectedTargetComp,
+                    reason = "Bắt đầu vòng chuẩn bị $stage"
+                )
+            } else if (delivered && !stage.isNullOrBlank()) {
+                synchronized(matchLock) { lastAutoAdvisedStage = stage }
+            }
         }
     }
 

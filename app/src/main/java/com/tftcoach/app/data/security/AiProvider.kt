@@ -12,7 +12,7 @@ enum class AiProvider(
 ) {
     GEMINI(
         displayName = "Google Gemini",
-        defaultModel = "gemini-2.5-flash"
+        defaultModel = "gemini-helium"
     ),
     OPENAI(
         displayName = "OpenAI",

@@ -59,7 +59,9 @@ data class GeminiContent(
 @Serializable
 data class GeminiPart(
     @SerialName("text")
-    val text: String? = null
+    val text: String? = null,
+    @SerialName("thought")
+    val thought: Boolean? = null
 )
 
 @Serializable
@@ -98,8 +100,26 @@ data class GeminiErrorDetail(
     val status: String? = null
 )
 
+@Serializable
+data class GeminiModelListResponse(
+    @SerialName("models")
+    val models: List<GeminiModelInfo> = emptyList(),
+    @SerialName("error")
+    val error: GeminiErrorDetail? = null
+)
+
+@Serializable
+data class GeminiModelInfo(
+    @SerialName("name")
+    val name: String = "",
+    @SerialName("displayName")
+    val displayName: String? = null,
+    @SerialName("supportedGenerationMethods")
+    val supportedGenerationMethods: List<String> = emptyList()
+)
+
 // ============================================================================
-// OpenAI Chat Completions REST API DTOs (v1/chat/completions)
+// OpenAI Chat Completions REST API DTOs (v1/chat/completions & v1/models)
 // ============================================================================
 
 @Serializable
@@ -178,4 +198,18 @@ data class OpenAiErrorDetail(
     val type: String? = null,
     @SerialName("code")
     val code: String? = null
+)
+
+@Serializable
+data class OpenAiModelListResponse(
+    @SerialName("data")
+    val data: List<OpenAiModelInfo> = emptyList(),
+    @SerialName("error")
+    val error: OpenAiErrorDetail? = null
+)
+
+@Serializable
+data class OpenAiModelInfo(
+    @SerialName("id")
+    val id: String = ""
 )

@@ -2,6 +2,7 @@ package com.tftcoach.app
 
 import android.app.Application
 import com.tftcoach.app.data.local.AppDatabase
+import com.tftcoach.app.data.remote.client.AiModelDiscoveryService
 import com.tftcoach.app.data.remote.client.UnifiedAiCoachClient
 import com.tftcoach.app.data.remote.sync.DataSyncManager
 import com.tftcoach.app.data.security.SecurePreferencesManager
@@ -23,6 +24,9 @@ class TftCoachApplication : Application() {
 
     private val aiClientLazy = lazy { UnifiedAiCoachClient(securePrefs = securePrefs) }
     val aiClient: UnifiedAiCoachClient get() = aiClientLazy.value
+
+    private val modelDiscoveryServiceLazy = lazy { AiModelDiscoveryService() }
+    val modelDiscoveryService: AiModelDiscoveryService get() = modelDiscoveryServiceLazy.value
 
     private val dataSyncManagerLazy = lazy {
         DataSyncManager(
@@ -68,8 +72,8 @@ class TftCoachApplication : Application() {
     }
 
     /**
-     * Handles quick "Hỏi AI ngay" actions triggered from PiP RemoteActions or Notification buttons.
-     * Provides spoken guidance when API key or initial TFT frame is not yet ready.
+     * Handles quick "Hỏi AI ngay" actions triggered from Floating Bubble, PiP RemoteActions,
+     * or Notification buttons. Immediately streams advice (even pre-game) when API key is set.
      */
     fun requestLiveAdviceFromQuickAction() {
         if (!sessionOrchestratorLazy.isInitialized()) {
@@ -81,13 +85,7 @@ class TftCoachApplication : Application() {
             ttsManager.speakUrgent("Chưa nhập API Key ${settings.provider.displayName} trong phần Cài đặt.")
             return
         }
-        val orchestrator = sessionOrchestratorLazy.value
-        if (orchestrator.sessionState.value.latestObservation == null) {
-            captureCoordinator.requestImmediateCapture()
-            ttsManager.speakUrgent("Đang quét màn hình trận đấu, đợi vài giây rồi hỏi lại nhé.")
-            return
-        }
-        orchestrator.requestLiveAdviceNow()
+        sessionOrchestratorLazy.value.requestLiveAdviceNow()
     }
 
     override fun onTerminate() {

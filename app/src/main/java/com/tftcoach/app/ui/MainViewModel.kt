@@ -9,6 +9,9 @@ import com.tftcoach.app.data.local.entity.AiLessonEntity
 import com.tftcoach.app.data.local.entity.MetaCompEntity
 import com.tftcoach.app.data.local.model.MatchWithSnapshots
 import com.tftcoach.app.data.local.model.RankTier
+import com.tftcoach.app.data.remote.client.AiModelDiscoverer
+import com.tftcoach.app.data.remote.client.AiModelDiscoveryService
+import com.tftcoach.app.data.remote.client.ModelDiscoveryResult
 import com.tftcoach.app.data.remote.sync.DataSyncManager
 import com.tftcoach.app.data.remote.sync.SyncResult
 import com.tftcoach.app.data.security.AiProvider
@@ -23,6 +26,7 @@ import com.tftcoach.app.service.StreamingTTSManager
 import com.tftcoach.app.service.TtsState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,9 +50,16 @@ data class MainUiState(
     val matchesWithSnapshots: List<MatchWithSnapshots> = emptyList(),
     val aiLessons: List<AiLessonEntity> = emptyList(),
     val isSyncingMeta: Boolean = false,
+    val isDiscoveringModel: Boolean = false,
+    val discoveredModelsByProvider: Map<AiProvider, List<String>> = emptyMap(),
+    val verifiedModelStatus: String? = null,
+    val modelDiscoveryError: String? = null,
     val isAnalyzingMatchId: String? = null,
     val statusBannerMessage: String? = null
-)
+) {
+    val activeDiscoveredModels: List<String>
+        get() = discoveredModelsByProvider[settings.provider].orEmpty()
+}
 
 class MainViewModel(
     private val database: AppDatabase,
@@ -57,8 +68,11 @@ class MainViewModel(
     private val ttsManager: StreamingTTSManager,
     private val captureCoordinator: ScreenCaptureCoordinator,
     private val sessionOrchestrator: CoachSessionOrchestrator,
+    private val modelDiscoveryService: AiModelDiscoverer = AiModelDiscoveryService(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
+
+    private var modelDiscoveryJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -142,31 +156,143 @@ class MainViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // Settings Actions
+    // Settings & Auto Model Discovery Actions
     // -------------------------------------------------------------------------
 
     fun selectProvider(provider: AiProvider) {
         securePrefs.setProvider(provider)
+        _uiState.update { it.copy(verifiedModelStatus = null, modelDiscoveryError = null) }
     }
 
-    fun saveApiKey(provider: AiProvider, rawKey: String) {
+    /**
+     * Encrypts and stores the user's API key, then automatically discovers and verifies
+     * the fastest working text model available on that key.
+     */
+    fun saveApiKey(provider: AiProvider, rawKey: String, autoDiscoverModel: Boolean = true) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
             setStatusBanner("Vui lòng nhập API Key hợp lệ.")
             return
         }
         securePrefs.setApiKey(provider, trimmed)
-        setStatusBanner("Đã mã hóa và lưu API Key ${provider.displayName} an toàn.")
+        _uiState.update { it.copy(verifiedModelStatus = null, modelDiscoveryError = null) }
+
+        if (autoDiscoverModel) {
+            discoverWorkingModel(provider = provider, explicitApiKey = trimmed)
+        } else {
+            setStatusBanner("Đã mã hóa và lưu API Key ${provider.displayName} an toàn.")
+        }
+    }
+
+    fun discoverWorkingModel(
+        provider: AiProvider = _uiState.value.settings.provider,
+        explicitApiKey: String? = null
+    ) {
+        val key = (explicitApiKey ?: securePrefs.getApiKey(provider))?.trim()
+        if (key.isNullOrEmpty()) {
+            setStatusBanner("Vui lòng lưu API Key ${provider.displayName} trước khi dò model.")
+            return
+        }
+
+        modelDiscoveryJob?.cancel()
+        modelDiscoveryJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDiscoveringModel = true,
+                    verifiedModelStatus = null,
+                    modelDiscoveryError = null
+                )
+            }
+
+            val currentPreferred = when (provider) {
+                AiProvider.GEMINI -> securePrefs.currentSettings.geminiModel
+                AiProvider.OPENAI -> securePrefs.currentSettings.openAiModel
+            }
+
+            val result = modelDiscoveryService.discoverAndVerifyModel(
+                provider = provider,
+                apiKey = key,
+                preferredModel = currentPreferred
+            )
+
+            when (result) {
+                is ModelDiscoveryResult.Success -> {
+                    securePrefs.setModel(provider, result.selectedModel)
+                    val verifiedNote = "Đã kết nối • ${result.selectedModel} (${result.latencyMs}ms)"
+                    _uiState.update { state ->
+                        state.copy(
+                            isDiscoveringModel = false,
+                            discoveredModelsByProvider = state.discoveredModelsByProvider +
+                                (provider to result.availableModels),
+                            verifiedModelStatus = verifiedNote,
+                            modelDiscoveryError = null,
+                            statusBannerMessage = "Đã lưu khóa & tự chọn model dùng được: ${result.selectedModel} (${result.latencyMs}ms)"
+                        )
+                    }
+                }
+                is ModelDiscoveryResult.AuthError -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            isDiscoveringModel = false,
+                            verifiedModelStatus = null,
+                            modelDiscoveryError = result.message,
+                            statusBannerMessage = result.message
+                        )
+                    }
+                }
+                is ModelDiscoveryResult.QuotaOrUnavailable -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            isDiscoveringModel = false,
+                            discoveredModelsByProvider = if (result.availableModels.isNotEmpty()) {
+                                state.discoveredModelsByProvider + (provider to result.availableModels)
+                            } else {
+                                state.discoveredModelsByProvider
+                            },
+                            verifiedModelStatus = null,
+                            modelDiscoveryError = result.message,
+                            statusBannerMessage = result.message
+                        )
+                    }
+                }
+                is ModelDiscoveryResult.NetworkError -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            isDiscoveringModel = false,
+                            verifiedModelStatus = null,
+                            modelDiscoveryError = result.message,
+                            statusBannerMessage = result.message
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun clearApiKey(provider: AiProvider) {
+        modelDiscoveryJob?.cancel()
         securePrefs.clearApiKey(provider)
-        setStatusBanner("Đã xóa API Key ${provider.displayName}.")
+        _uiState.update { state ->
+            state.copy(
+                isDiscoveringModel = false,
+                discoveredModelsByProvider = state.discoveredModelsByProvider - provider,
+                verifiedModelStatus = null,
+                modelDiscoveryError = null,
+                statusBannerMessage = "Đã xóa API Key ${provider.displayName}."
+            )
+        }
     }
 
     fun saveModel(provider: AiProvider, modelName: String) {
-        securePrefs.setModel(provider, modelName)
-        setStatusBanner("Đã cập nhật model: ${modelName.trim().ifEmpty { provider.defaultModel }}")
+        val resolved = modelName.trim().removePrefix("models/").ifEmpty { provider.defaultModel }
+        securePrefs.setModel(provider, resolved)
+        _uiState.update {
+            it.copy(
+                verifiedModelStatus = "Đang chọn: $resolved",
+                modelDiscoveryError = null,
+                statusBannerMessage = "Đã cập nhật model: $resolved"
+            )
+        }
     }
 
     fun selectRankTier(rankTier: RankTier) {
@@ -228,12 +354,16 @@ class MainViewModel(
     fun onCoachServicesStopped() {
         sessionOrchestrator.stopListening()
         captureCoordinator.setCoachingActive(false)
+        ttsManager.clearCurrentSubtitle()
         setStatusBanner("Đã dừng dịch vụ HLV Giọng nói.")
     }
 
     fun toggleCoachingActive() {
         val next = !captureCoordinator.isCoachingActive.value
         captureCoordinator.setCoachingActive(next)
+        if (!next) {
+            ttsManager.clearCurrentSubtitle()
+        }
     }
 
     fun toggleManualScouting() {
@@ -246,14 +376,11 @@ class MainViewModel(
 
     fun requestLiveAdviceNow() {
         if (!_uiState.value.settings.hasActiveProviderKey) {
-            setStatusBanner("Chưa có API Key cho ${_uiState.value.settings.provider.displayName}.")
+            setStatusBanner("Chưa có API Key cho ${_uiState.value.settings.provider.displayName}. Vào Cài đặt để dán khóa.")
             return
         }
-        if (_uiState.value.sessionState.latestObservation == null) {
-            captureCoordinator.requestImmediateCapture()
-            setStatusBanner("Đang quét khung hình TFT đầu tiên, hãy mở game rồi bấm lại.")
-            return
-        }
+        // Ensure orchestrator collects TTS subtitles & DeepBrain state even when testing before Start Coach
+        sessionOrchestrator.startListening()
         sessionOrchestrator.requestLiveAdviceNow()
     }
 
@@ -262,7 +389,7 @@ class MainViewModel(
     }
 
     fun testVoicePlayback() {
-        ttsManager.speakUrgent("Xin chào, HLV Giọng nói Đấu Trường Chân Lý đã sẵn sàng. Giữ 50 vàng lợi tức nhé!")
+        ttsManager.speakUrgent("Loa tiếng Việt đã sẵn sàng, chúc bạn leo rank vui vẻ!")
     }
 
     // -------------------------------------------------------------------------
@@ -338,7 +465,8 @@ class MainViewModel(
                         dataSyncManager = app.dataSyncManager,
                         ttsManager = app.ttsManager,
                         captureCoordinator = app.captureCoordinator,
-                        sessionOrchestrator = app.sessionOrchestrator
+                        sessionOrchestrator = app.sessionOrchestrator,
+                        modelDiscoveryService = app.modelDiscoveryService
                     ) as T
                 }
             }

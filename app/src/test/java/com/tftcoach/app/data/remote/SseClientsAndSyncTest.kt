@@ -342,4 +342,97 @@ class SseClientsAndSyncTest {
             database.itemDao().getById("DA_SpearOfShojin")?.recipe
         )
     }
+
+    @Test
+    fun modelDiscovery_listsGeminiModelsSkipsQuota429AndSelectsFirstWorkingModel() = runTest {
+        val baseUrl = server.url("/").toString()
+        val listModelsJson = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-embedding-001",
+                  "supportedGenerationMethods": ["embedContent"]
+                },
+                {
+                  "name": "models/gemini-helium",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-nano-banana-3",
+                  "supportedGenerationMethods": ["generateContent"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val quota429Json = """
+            { "error": { "code": 429, "message": "Quota exceeded for gemini-helium", "status": "RESOURCE_EXHAUSTED" } }
+        """.trimIndent()
+        // Include a thought=true part to also verify GeminiSseClient strips internal reasoning text
+        val okProbeJson = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      { "text": "Internal reasoning that must NOT be spoken.", "thought": true },
+                      { "text": "OK" }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(listModelsJson))
+        server.enqueue(MockResponse().setResponseCode(429).setBody(quota429Json))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okProbeJson))
+
+        val geminiClient = GeminiSseClient(baseUrl = baseUrl)
+        val discovery = com.tftcoach.app.data.remote.client.AiModelDiscoveryService(
+            geminiClient = geminiClient,
+            geminiBaseUrl = baseUrl
+        )
+
+        val result = discovery.discoverAndVerifyModel(
+            provider = AiProvider.GEMINI,
+            apiKey = "AIza-test-key"
+        )
+        assertTrue("Expected Success, got $result", result is com.tftcoach.app.data.remote.client.ModelDiscoveryResult.Success)
+        val success = result as com.tftcoach.app.data.remote.client.ModelDiscoveryResult.Success
+        // Skipped quota-429 gemini-helium and automatically verified gemini-3.5-flash-lite
+        assertEquals("gemini-3.5-flash-lite", success.selectedModel)
+        assertTrue(success.availableModels.contains("gemini-3.5-flash-lite"))
+        assertFalse(success.availableModels.contains("gemini-embedding-001"))
+        assertFalse(success.availableModels.contains("gemini-nano-banana-3"))
+        assertEquals(1, success.skippedErrors.size)
+
+        // Verify GeminiSseClient.complete strips thought=true parts cleanly
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okProbeJson))
+        val cleanText = geminiClient.complete(
+            request = AiRequest("", "OK"),
+            apiKey = "AIza-test-key",
+            model = "models/gemini-3.5-flash-lite"
+        ).getOrThrow()
+        assertEquals("OK", cleanText)
+    }
+
+    @Test
+    fun modelDiscovery_failsFastOnInvalidApiKey401() = runTest {
+        val baseUrl = server.url("/").toString()
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"Invalid key"}}"""))
+
+        val discovery = com.tftcoach.app.data.remote.client.AiModelDiscoveryService(
+            openAiClient = OpenAiSseClient(baseUrl = baseUrl),
+            openAiBaseUrl = baseUrl
+        )
+        val result = discovery.discoverAndVerifyModel(
+            provider = AiProvider.OPENAI,
+            apiKey = "sk-bad-key"
+        )
+        assertTrue("Expected AuthError, got $result", result is com.tftcoach.app.data.remote.client.ModelDiscoveryResult.AuthError)
+    }
 }

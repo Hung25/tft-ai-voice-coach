@@ -156,9 +156,33 @@ class FloatingOverlayService :
                         onTapToggleCoach = {
                             val next = !coordinator.isCoachingActive.value
                             coordinator.setCoachingActive(next)
+                            if (!next) {
+                                app.ttsManager.clearCurrentSubtitle()
+                            }
                         },
                         onScoutingHoldChanged = { holding ->
                             coordinator.setManualScoutingActive(holding)
+                        },
+                        onToggleScouting = {
+                            val nextScouting = !coordinator.isManualScoutingActive.value
+                            if (nextScouting && !coordinator.isCoachingActive.value) {
+                                coordinator.setCoachingActive(true)
+                            }
+                            coordinator.setManualScoutingActive(nextScouting)
+                        },
+                        onAskAiNow = {
+                            app.requestLiveAdviceFromQuickAction()
+                        },
+                        onDismissSubtitle = {
+                            app.ttsManager.clearCurrentSubtitle()
+                        },
+                        onHideOverlay = {
+                            removeOverlayView()
+                            ServiceCompat.stopForeground(
+                                this@FloatingOverlayService,
+                                ServiceCompat.STOP_FOREGROUND_REMOVE
+                            )
+                            stopSelf()
                         },
                         onDragDelta = { dx, dy ->
                             updateOverlayPosition(dx, dy)

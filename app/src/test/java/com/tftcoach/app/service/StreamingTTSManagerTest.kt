@@ -167,5 +167,48 @@ class StreamingTTSManagerTest {
         assertEquals(1, fakeEngine.speeches.size)
         assertEquals("Đủ 50 vàng lợi tức!", fakeEngine.speeches[0].text)
         assertEquals(TextToSpeech.QUEUE_FLUSH, fakeEngine.speeches[0].queueMode)
+        manager.release()
+    }
+
+    @Test
+    fun streamingTtsManager_autoHidesSubtitleAfterSpeechEndsWhilePreservingLastSpokenText() = runTest {
+        val schedulerDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        lateinit var fakeEngine: FakeTtsEngine
+        val manager = StreamingTTSManager(
+            sentenceBuffer = SentenceStreamBuffer(),
+            initialSpeechRate = 1.15f,
+            initialPitch = 1.0f,
+            engineFactory = { onInit, callback ->
+                fakeEngine = FakeTtsEngine(callback)
+                onInit(true, fakeEngine)
+            },
+            subtitleAutoHideDelayMs = 3_500L,
+            subtitleMaxLifetimeMs = 8_500L,
+            timerDispatcher = schedulerDispatcher
+        )
+
+        manager.speakUrgent("Loa tiếng Việt đã sẵn sàng!")
+        assertEquals("Loa tiếng Việt đã sẵn sàng!", manager.currentSubtitle.value)
+        assertEquals("Loa tiếng Việt đã sẵn sàng!", manager.lastSpokenText.value)
+
+        // Finish speech -> still briefly visible for 3s, then auto-clears at 3.5s
+        fakeEngine.finishUtterance(fakeEngine.speeches.first().utteranceId)
+        testScheduler.advanceTimeBy(2_000L)
+        testScheduler.runCurrent()
+        assertEquals("Loa tiếng Việt đã sẵn sàng!", manager.currentSubtitle.value)
+
+        testScheduler.advanceTimeBy(1_600L)
+        testScheduler.runCurrent()
+        assertEquals("", manager.currentSubtitle.value)
+        assertEquals("Loa tiếng Việt đã sẵn sàng!", manager.lastSpokenText.value)
+
+        // Manual tap-to-dismiss clears immediately
+        manager.speakUrgent("Roll xuống 30 vàng ngay!")
+        assertEquals("Roll xuống 30 vàng ngay!", manager.currentSubtitle.value)
+        manager.clearCurrentSubtitle()
+        assertEquals("", manager.currentSubtitle.value)
+        assertEquals("Roll xuống 30 vàng ngay!", manager.lastSpokenText.value)
+
+        manager.release()
     }
 }
