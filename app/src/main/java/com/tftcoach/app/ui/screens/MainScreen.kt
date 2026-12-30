@@ -68,7 +68,11 @@ import com.tftcoach.app.data.local.entity.MetaCompEntity
 import com.tftcoach.app.data.local.model.MatchWithSnapshots
 import com.tftcoach.app.data.local.model.RankTier
 import com.tftcoach.app.data.security.AiProvider
+import com.tftcoach.app.data.security.MatchQueueMode
+import com.tftcoach.app.data.security.OverlayHudSize
+import com.tftcoach.app.data.security.PlaystyleGoal
 import com.tftcoach.app.domain.engine.DeepBrainState
+import com.tftcoach.app.domain.engine.TacticalActionType
 import com.tftcoach.app.domain.vision.ScreenCaptureState
 import com.tftcoach.app.service.TtsState
 import com.tftcoach.app.ui.MainUiState
@@ -84,6 +88,7 @@ import com.tftcoach.app.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
     COACH("HLV Live", CoachIcons.GraphicEq),
@@ -110,11 +115,15 @@ data class MainScreenCallbacks(
     val onSaveModel: (AiProvider, String) -> Unit,
     val onSelectRankTier: (RankTier) -> Unit,
     val onSetHighEloOverride: (Boolean?) -> Unit,
+    val onSelectQueueMode: (MatchQueueMode) -> Unit = {},
+    val onSelectPlaystyleGoal: (PlaystyleGoal) -> Unit = {},
+    val onSelectOverlayHudSize: (OverlayHudSize) -> Unit = {},
     val onUpdateTtsConfig: (Float, Float) -> Unit,
     val onSaveMetaDataUrl: (String) -> Unit,
     val onSyncMetaData: (String?) -> Unit,
     val onSubmitMatchPlacement: (matchId: String, placement: Int, compPlayed: String) -> Unit,
     val onAnalyzeLossMatch: (matchId: String) -> Unit,
+    val onAnalyzeAllPendingLosses: () -> Unit = {},
     val onDeleteMatch: (matchId: String) -> Unit,
     val onDeleteLesson: (lessonId: Long) -> Unit,
     val onDismissBanner: () -> Unit
@@ -586,9 +595,75 @@ private fun CoachDashboardTab(
             }
         }
 
-        // Live Telemetry & Subtitle Card
+        // Tactical Strategy Mode Card (Normal Practice vs Ranked + Playstyle + HUD Size)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = HextechSurface),
+                border = BorderStroke(1.dp, ArcaneCyan.copy(alpha = 0.3f)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Chế độ trận & Chiến thuật tối ưu thắng",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArcaneCyan
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MatchQueueMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = uiState.settings.matchQueueMode == mode,
+                                onClick = { callbacks.onSelectQueueMode(mode) },
+                                label = { Text(mode.displayNameVi, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PlaystyleGoal.entries.forEach { goal ->
+                            FilterChip(
+                                selected = uiState.settings.playstyleGoal == goal,
+                                onClick = { callbacks.onSelectPlaystyleGoal(goal) },
+                                label = { Text(goal.displayNameVi, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cỡ bảng HUD Nổi (Chỉ Đọc):",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OverlayHudSize.entries.forEach { size ->
+                                FilterChip(
+                                    selected = uiState.settings.overlayHudSize == size,
+                                    onClick = { callbacks.onSelectOverlayHudSize(size) },
+                                    label = { Text(size.shortLabel, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Telemetry, Quantitative Simulation & Subtitle Card
         item {
             val obs = uiState.sessionState.latestObservation
+            val plan = uiState.sessionState.tacticalPlan
             val deepState = uiState.sessionState.deepBrainState
             val deepLabel = when (deepState) {
                 DeepBrainState.Idle -> "Sẵn sàng"
@@ -612,7 +687,7 @@ private fun CoachDashboardTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Trạng thái trận đấu",
+                            text = "Trạng thái & Phân tích 3 vòng",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -637,6 +712,81 @@ private fun CoachDashboardTab(
                             "Tranh bài",
                             "${uiState.sessionState.contestedSummary.totalContestedOpponents} nhà"
                         )
+                    }
+
+                    if (plan != null) {
+                        val actionColor = when (plan.recommendedAction) {
+                            TacticalActionType.PIVOT_COMP, TacticalActionType.ROLL_STABILIZE -> CrimsonAlert
+                            TacticalActionType.SLAM_ITEMS -> AmberScout
+                            TacticalActionType.PUSH_LEVEL_XP -> ArcaneCyan
+                            TacticalActionType.SLOW_ROLL_50 -> HextechGold
+                            TacticalActionType.ECON_INTEREST -> EmeraldSuccess
+                        }
+                        Surface(
+                            color = HextechSurfaceElevated,
+                            border = BorderStroke(1.dp, actionColor.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "⚡ ${plan.recommendedAction.badgeLabelVi}",
+                                        color = actionColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        text = "Dự báo Top 4: ~${plan.estimatedTop4ChancePercent}%",
+                                        color = HextechGold,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Text(
+                                    text = plan.headlineVi,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = plan.rationaleVi,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                                Text(
+                                    text = "Giả định 3 vòng: Giữ lãi ~${plan.simulation.projectedGoldHold3Rounds}g • Đẩy XP ~${plan.simulation.projectedGoldPushXp3Rounds}g • Sàn roll ${plan.simulation.recommendedRollFloorGold}g",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArcaneCyan
+                                )
+                                plan.primaryCarryOdds?.let { odds ->
+                                    val goldNote = if (odds.expectedGoldPerCopy >= 999) "chưa mở cấp" else "~${odds.expectedGoldPerCopy}g/con"
+                                    Text(
+                                        text = "Xác suất ${odds.championName} (${odds.cost}g): bể còn ${odds.remainingPool}/${odds.totalPoolSize} • ${odds.hitInBudgetChancePercent.roundToInt()}% ra với ${plan.simulation.rollBudgetGold}g ($goldNote)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (odds.remainingPool <= 3) CrimsonAlert else TextSecondary
+                                    )
+                                }
+                                plan.suggestedPivot?.let { pivot ->
+                                    OutlinedButton(
+                                        onClick = { callbacks.onSelectTargetComp(pivot.comp) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Xoay mục tiêu sang ${pivot.comp.compName} (Điểm ${pivot.totalScore}, trống bài)",
+                                            color = EmeraldSuccess,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     val displayedAdvice = uiState.sessionState.latestSubtitle.ifBlank {
@@ -674,8 +824,11 @@ private fun CoachDashboardTab(
             }
         }
 
-        // Target Meta Comp Picker
+        // Target Meta Comp Picker (Live Lobby-Scored Priority Selection)
         item {
+            val rankedScores = uiState.sessionState.tacticalPlan?.rankedComps.orEmpty()
+            val scoreById = remember(rankedScores) { rankedScores.associateBy { it.comp.compId } }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
                 shape = RoundedCornerShape(16.dp)
@@ -690,7 +843,7 @@ private fun CoachDashboardTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Đội hình mục tiêu (Não Nhanh)",
+                            text = "Đội hình ưu tiên (Xếp hạng theo Lobby)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -708,12 +861,19 @@ private fun CoachDashboardTab(
                             color = TextSecondary
                         )
                     } else {
+                        val orderedComps = if (rankedScores.isNotEmpty()) {
+                            rankedScores.map { it.comp }
+                        } else {
+                            uiState.metaComps
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            uiState.metaComps.take(8).forEach { comp ->
+                            orderedComps.take(8).forEach { comp ->
                                 val isSelected = uiState.sessionState.selectedTargetComp?.compId == comp.compId
+                                val scored = scoreById[comp.compId]
+                                val scoreLabel = scored?.let { " • ${it.totalScore}đ" }.orEmpty()
                                 FilterChip(
                                     selected = isSelected,
                                     onClick = {
@@ -721,7 +881,7 @@ private fun CoachDashboardTab(
                                     },
                                     label = {
                                         Text(
-                                            text = "[${comp.tier.name}] ${comp.compName} (Lv${comp.rollLevel})",
+                                            text = "[${comp.tier.name}] ${comp.compName} (Lv${comp.rollLevel}$scoreLabel)",
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -746,12 +906,12 @@ private fun CoachDashboardTab(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Thao tác trên Bong bóng nổi trong game",
+                        text = "Thao tác trên Bong bóng & HUD Nổi trong game",
                         style = MaterialTheme.typography.labelLarge,
                         color = HextechGold
                     )
                     Text(
-                        text = "• Chạm nhẹ bong bóng: Mở thanh nút nhanh (AI / Soi / Tạm dừng / Ẩn) — tự thu gọn sau 4 giây.\n• Giữ tay vào bong bóng: Bật chế độ Soi bài bán tự động — thả tay để AI phân tích đón đầu.\n• Phụ đề nổi: Tự biến mất sau ~3.5 giây khi đọc xong (hoặc chạm vào chữ để tắt ngay), không che màn hình game.",
+                        text = "• Chạm bong bóng: Mở thanh nhanh (HUD / AI / Soi / Tạm / Ẩn) — bấm HUD để mở bảng đa tab xem giả lập 3 vòng, tỷ lệ ra tướng & xoay bài trống.\n• Giữ tay vào bong bóng: Bật chế độ Soi bài bán tự động — thả tay để AI phân tích đón đầu & tính lại bể tướng.\n• Chơi Đấu Thường trước và nhập Top sau mỗi trận để AI tích lũy bài học trước khi leo Rank.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -1182,6 +1342,52 @@ private fun HistoryAndLessonsTab(
             fontWeight = FontWeight.Bold,
             color = HextechGold
         )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Winrate & AI Self-Learning Progress Summary Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = HextechSurface),
+            border = BorderStroke(1.dp, HextechGold.copy(alpha = 0.3f)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TelemetryStat("Trận xong", "${uiState.completedMatches.size}")
+                    TelemetryStat("Top 4", "${uiState.top4RatePercent}%")
+                    TelemetryStat("Top 1", "${uiState.top1Count}")
+                    TelemetryStat(
+                        "Avg Top",
+                        uiState.averagePlacement?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                    )
+                    TelemetryStat("Bài học", "${uiState.aiLessons.size}")
+                }
+                if (uiState.pendingLossCount > 0) {
+                    Button(
+                        onClick = callbacks.onAnalyzeAllPendingLosses,
+                        enabled = uiState.isAnalyzingMatchId == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (uiState.isAnalyzingMatchId == "BATCH") {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Đang tự học các trận thua...")
+                        } else {
+                            Icon(CoachIcons.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tự học tất cả trận thua (${uiState.pendingLossCount} trận)")
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

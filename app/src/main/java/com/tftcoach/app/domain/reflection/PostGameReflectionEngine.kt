@@ -80,12 +80,16 @@ class PostGameReflectionEngine(
 ) {
 
     /**
-     * Records the player's final placement (1..8) and immediately triggers reflection if Top 5-8.
+     * Records the player's final placement (1..8):
+     * - Top 1-4: Reinforces any [appliedLessonIds] that helped win this match (`+0.25` weight) so
+     *   winning habits bubble up into future Ranked/Normal games.
+     * - Top 5-8: Immediately runs quantitative mistake diagnostics + LLM self-learning reflection.
      */
     suspend fun recordPlacementAndReflect(
         matchId: String,
         finalPlacement: Int,
-        compPlayed: String = ""
+        compPlayed: String = "",
+        appliedLessonIds: Set<Long> = emptySet()
     ): ReflectionResult = withContext(ioDispatcher) {
         if (matchId.isBlank() || finalPlacement !in 1..8) {
             return@withContext ReflectionResult.Failure(
@@ -110,9 +114,24 @@ class PostGameReflectionEngine(
         }
 
         if (finalPlacement in 1..4) {
+            val reinforcedCount = if (appliedLessonIds.isNotEmpty()) {
+                runCatching {
+                    database.aiLessonDao().reinforceLessonsByIds(
+                        lessonIds = appliedLessonIds,
+                        boostDelta = WIN_REINFORCEMENT_DELTA
+                    )
+                }.getOrDefault(0)
+            } else {
+                0
+            }
+            val winNote = if (reinforcedCount > 0) {
+                "Chúc mừng Top $finalPlacement! Đã củng cố trọng số cho $reinforcedCount bài học giúp thắng trận."
+            } else {
+                "Chúc mừng Top $finalPlacement! Chỉ tự học bài mới từ các trận thua Top 5-8."
+            }
             return@withContext ReflectionResult.Skipped(
                 matchId = matchId,
-                reason = "Chúc mừng Top $finalPlacement! Chỉ tự học từ các trận thua Top 5-8."
+                reason = winNote
             )
         }
 
@@ -220,10 +239,12 @@ class PostGameReflectionEngine(
         orderedSnapshots: List<RoundSnapshotEntity>
     ): AiRequest {
         val match = relation.match
+        val diagnostics = diagnoseMatchMistakes(orderedSnapshots)
         val systemPrompt = buildString {
-            append("Bạn là chuyên gia phân tích replay Đấu Trường Chân Lý (TFT Mobile). ")
-            append("Nhiệm vụ: phân tích nguyên nhân thua Top 5-8 (sai kinh tế, giữ mảnh đồ quá lâu, cố chấp khi bị tranh bài, roll sai cấp độ) ")
-            append("và rút ra ĐÚNG 1 đến 2 bài học chiến thuật ngắn gọn, súc tích bằng tiếng Việt để tránh lặp lại ở các trận sau. ")
+            append("Bạn là chuyên gia phân tích replay Đấu Trường Chân Lý (TFT Mobile) trình độ Thách Đấu. ")
+            append("Nhiệm vụ: dựa trên chuỗi round_snapshots và chẩn đoán định lượng, chỉ ra nguyên nhân gốc rễ gây thua Top 5-8 ")
+            append("(chết còn dư vàng chưa roll, giữ mảnh đồ quá lâu gây tụt máu, cố chấp không xoay bài khi bị tranh, vỡ kinh tế sớm, roll sai mốc cấp) ")
+            append("và rút ra ĐÚNG 1 đến 2 quy tắc hành động CỤ THỂ, có ngưỡng số rõ ràng bằng tiếng Việt để tránh lặp lại ở các trận sau. ")
             append("BẮT BUỘC trả về duy nhất 1 đối tượng JSON hợp lệ đúng cấu trúc: ")
             append("""{"loss_summary":"tóm tắt 1 câu","lessons":[{"trigger_context":"snake_case_tag","lesson_rule":"quy tắc hành động cụ thể dưới 180 ký tự","mistake_category":"econ|items|contested|tempo"}]}""")
         }
@@ -242,16 +263,78 @@ class PostGameReflectionEngine(
                     "Stage ${snap.stage}: Gold=${snap.gold}, Lv=${snap.level}, HP=${snap.hp}, Contested=${snap.contestedCount}, Items=[$itemsStr], Board=[$boardStr]"
                 )
             }
+            if (diagnostics.isNotEmpty()) {
+                appendLine("Chẩn đoán sai lầm định lượng (tự động phát hiện):")
+                diagnostics.forEach { finding -> appendLine("* $finding") }
+            }
             append("Trả về JSON phân tích nguyên nhân thua và 1-2 bài học quan trọng nhất.")
         }
 
         return AiRequest(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
-            temperature = 0.25,
-            maxOutputTokens = 420,
+            temperature = 0.2,
+            maxOutputTokens = 480,
             expectJson = true
         )
+    }
+
+    /**
+     * Deterministic pre-LLM quantitative replay analyzer that detects concrete macro leaks
+     * from chronological `round_snapshots` so post-game AI lessons are grounded in exact numbers.
+     */
+    internal fun diagnoseMatchMistakes(orderedSnapshots: List<RoundSnapshotEntity>): List<String> {
+        if (orderedSnapshots.isEmpty()) return emptyList()
+        val findings = mutableListOf<String>()
+
+        // 1. Died with unspent gold (missed stabilization roll-down)
+        val lastSnap = orderedSnapshots.last()
+        if (lastSnap.hp <= 28 && lastSnap.gold >= 24) {
+            findings.add(
+                "Chết/nguy kịch ở Stage ${lastSnap.stage} (HP=${lastSnap.hp}) nhưng vẫn ôm ${lastSnap.gold} vàng chưa xả roll ổn định."
+            )
+        }
+
+        // 2. Stubbornly stayed in heavily contested line
+        val contestedStages = orderedSnapshots.filter { it.contestedCount >= 3 }
+        if (contestedStages.size >= 2 || orderedSnapshots.any { it.contestedCount >= 5 }) {
+            val peak = orderedSnapshots.maxBy { it.contestedCount }
+            findings.add(
+                "Bị tranh bài nặng qua ${contestedStages.size} vòng (đỉnh ${peak.contestedCount} bản sao bị tranh ở Stage ${peak.stage}) nhưng không xoay bài sớm."
+            )
+        }
+
+        // 3. Steepest HP bleed window & item hoarding check
+        var maxDrop = 0
+        var maxDropStage = ""
+        var itemsDuringBleed = 0
+        for (i in 1 until orderedSnapshots.size) {
+            val prev = orderedSnapshots[i - 1]
+            val curr = orderedSnapshots[i]
+            val drop = prev.hp - curr.hp
+            if (drop > maxDrop) {
+                maxDrop = drop
+                maxDropStage = "${prev.stage}->${curr.stage}"
+                itemsDuringBleed = maxOf(prev.items.size, curr.items.size)
+            }
+        }
+        if (maxDrop >= 22) {
+            val itemNote = if (itemsDuringBleed >= 3) " trong khi vẫn giữ $itemsDuringBleed mảnh đồ chưa ghép" else ""
+            findings.add("Tụt máu nhanh nhất -$maxDrop HP ở đoạn $maxDropStage$itemNote.")
+        }
+
+        // 4. Broken early economy before Stage 3-5 while HP was still safe
+        val brokenEconSnap = orderedSnapshots.firstOrNull { snap ->
+            val major = snap.stage.substringBefore("-").toIntOrNull() ?: 0
+            major == 3 && snap.gold < 20 && snap.hp >= 60
+        }
+        if (brokenEconSnap != null) {
+            findings.add(
+                "Vỡ kinh tế sớm ở Stage ${brokenEconSnap.stage} (chỉ còn ${brokenEconSnap.gold}g dù máu còn ${brokenEconSnap.hp}), mất lợi tức lên cấp 8."
+            )
+        }
+
+        return findings
     }
 
     /**
@@ -319,6 +402,7 @@ class PostGameReflectionEngine(
     companion object {
         const val MAX_LESSONS_PER_MATCH: Int = 2
         private const val INITIAL_LESSON_WEIGHT: Double = 1.0
+        private const val WIN_REINFORCEMENT_DELTA: Double = 0.25
         private const val MIN_LESSON_RULE_LENGTH: Int = 10
         private const val MAX_LESSON_RULE_LENGTH: Int = 220
         private const val MAX_TRIGGER_CONTEXT_LENGTH: Int = 48

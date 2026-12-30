@@ -88,6 +88,7 @@ fun FloatingCoachBubble(
     onScoutingHoldChanged: (Boolean) -> Unit,
     onToggleScouting: () -> Unit,
     onAskAiNow: () -> Unit,
+    onOpenTacticalHud: () -> Unit = {},
     onDismissSubtitle: () -> Unit,
     onHideOverlay: () -> Unit,
     onDragDelta: (dx: Float, dy: Float) -> Unit,
@@ -259,6 +260,15 @@ fun FloatingCoachBubble(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                QuickOrbChip(
+                    icon = CoachIcons.Dashboard,
+                    label = "HUD",
+                    tint = ArcaneCyan,
+                    onClick = {
+                        isQuickMenuExpanded = false
+                        onOpenTacticalHud()
+                    }
+                )
                 QuickOrbChip(
                     icon = CoachIcons.AutoAwesome,
                     label = "AI",

@@ -27,7 +27,8 @@ interface AiLessonDao {
     /**
      * Selects up to [limit] (default 3 for DeepBrainEngine) most relevant lessons for the active
      * patch, prioritizing exact rank + trigger_context matches, then trigger_context matches,
-     * then rank matches, ordered by weight DESC and recency.
+     * then category-suffix matches (e.g. contested / rolldown / item_slam / econ), then rank
+     * matches, ordered by proven weight DESC and recency.
      */
     @Query(
         """
@@ -35,8 +36,9 @@ interface AiLessonDao {
         WHERE patch_version = :patchVersion
         ORDER BY
             CASE
-                WHEN rank_tier = :rankTier AND trigger_context = :triggerContext THEN 3
-                WHEN trigger_context = :triggerContext THEN 2
+                WHEN rank_tier = :rankTier AND trigger_context = :triggerContext THEN 4
+                WHEN trigger_context = :triggerContext THEN 3
+                WHEN :categoryKeyword != '' AND trigger_context LIKE '%' || :categoryKeyword || '%' THEN 2
                 WHEN rank_tier = :rankTier THEN 1
                 ELSE 0
             END DESC,
@@ -49,7 +51,8 @@ interface AiLessonDao {
         patchVersion: String,
         rankTier: RankTier,
         triggerContext: String,
-        limit: Int = 3
+        limit: Int = 3,
+        categoryKeyword: String = ""
     ): List<AiLessonEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -73,6 +76,34 @@ interface AiLessonDao {
         updatedAt: Long,
         maxWeight: Double = AiLessonEntity.MAX_WEIGHT
     ): Int
+
+    @Query(
+        """
+        UPDATE ai_lessons
+        SET weight = MIN(:maxWeight, weight + :boostDelta)
+        WHERE lesson_id = :lessonId
+        """
+    )
+    suspend fun reinforceLessonById(
+        lessonId: Long,
+        boostDelta: Double,
+        maxWeight: Double = AiLessonEntity.MAX_WEIGHT
+    ): Int
+
+    @Transaction
+    suspend fun reinforceLessonsByIds(
+        lessonIds: Collection<Long>,
+        boostDelta: Double = 0.25,
+        maxWeight: Double = AiLessonEntity.MAX_WEIGHT
+    ): Int {
+        var updated = 0
+        for (id in lessonIds.distinct()) {
+            if (id > 0L) {
+                updated += reinforceLessonById(id, boostDelta, maxWeight)
+            }
+        }
+        return updated
+    }
 
     @Query(
         """

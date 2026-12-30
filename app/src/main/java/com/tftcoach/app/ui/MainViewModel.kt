@@ -16,6 +16,9 @@ import com.tftcoach.app.data.remote.sync.DataSyncManager
 import com.tftcoach.app.data.remote.sync.SyncResult
 import com.tftcoach.app.data.security.AiProvider
 import com.tftcoach.app.data.security.CoachSettings
+import com.tftcoach.app.data.security.MatchQueueMode
+import com.tftcoach.app.data.security.OverlayHudSize
+import com.tftcoach.app.data.security.PlaystyleGoal
 import com.tftcoach.app.data.security.SecurePreferencesManager
 import com.tftcoach.app.domain.engine.CoachSessionOrchestrator
 import com.tftcoach.app.domain.engine.CoachSessionUiState
@@ -24,6 +27,7 @@ import com.tftcoach.app.domain.vision.ScreenCaptureState
 import com.tftcoach.app.service.ScreenCaptureCoordinator
 import com.tftcoach.app.service.StreamingTTSManager
 import com.tftcoach.app.service.TtsState
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,6 +63,32 @@ data class MainUiState(
 ) {
     val activeDiscoveredModels: List<String>
         get() = discoveredModelsByProvider[settings.provider].orEmpty()
+
+    val completedMatches: List<MatchWithSnapshots>
+        get() = matchesWithSnapshots.filter { it.match.finalPlacement in 1..8 }
+
+    val top4RatePercent: Int
+        get() {
+            val done = completedMatches
+            if (done.isEmpty()) return 0
+            val top4 = done.count { it.match.finalPlacement in 1..4 }
+            return ((top4 * 100.0) / done.size).roundToInt()
+        }
+
+    val top1Count: Int
+        get() = completedMatches.count { it.match.finalPlacement == 1 }
+
+    val averagePlacement: Double?
+        get() {
+            val done = completedMatches
+            if (done.isEmpty()) return null
+            return done.map { it.match.finalPlacement }.average()
+        }
+
+    val pendingLossCount: Int
+        get() = matchesWithSnapshots.count {
+            it.match.isLossEligibleForReflection && it.snapshots.isNotEmpty()
+        }
 }
 
 class MainViewModel(
@@ -303,6 +333,18 @@ class MainViewModel(
         securePrefs.setHighEloModeOverride(enabled)
     }
 
+    fun selectMatchQueueMode(mode: MatchQueueMode) {
+        securePrefs.setMatchQueueMode(mode)
+    }
+
+    fun selectPlaystyleGoal(goal: PlaystyleGoal) {
+        securePrefs.setPlaystyleGoal(goal)
+    }
+
+    fun selectOverlayHudSize(size: OverlayHudSize) {
+        securePrefs.setOverlayHudSize(size)
+    }
+
     fun updateTtsConfig(speechRate: Float, pitch: Float) {
         securePrefs.setTtsConfig(speechRate, pitch)
         ttsManager.applyVoiceSettings(speechRate, pitch)
@@ -419,6 +461,26 @@ class MainViewModel(
             _uiState.update { it.copy(isAnalyzingMatchId = matchId) }
             val result = sessionOrchestrator.reflectionEngine.analyzeLosingMatch(matchId)
             applyReflectionBanner(result)
+        }
+    }
+
+    fun analyzeAllPendingLosses() {
+        if (_uiState.value.isAnalyzingMatchId != null) return
+        if (!_uiState.value.settings.hasActiveProviderKey) {
+            setStatusBanner("Chưa có API Key để phân tích trận thua. Vào Cài đặt nhập khóa trước.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingMatchId = "BATCH") }
+            val results = sessionOrchestrator.reflectionEngine.analyzePendingLosses(maxMatches = 5)
+            val totalSaved = results.filterIsInstance<ReflectionResult.Success>().sumOf { it.savedLessons.size }
+            val failed = results.filterIsInstance<ReflectionResult.Failure>().firstOrNull()
+            val msg = when {
+                totalSaved > 0 -> "Đã tự học xong ${results.count { it is ReflectionResult.Success }} trận thua và lưu $totalSaved bài học mới!"
+                failed != null -> "Phân tích lỗi: ${failed.message}"
+                else -> "Không có trận thua Top 5–8 nào còn chờ phân tích."
+            }
+            _uiState.update { it.copy(isAnalyzingMatchId = null, statusBannerMessage = msg) }
         }
     }
 

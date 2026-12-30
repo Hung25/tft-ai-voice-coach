@@ -9,6 +9,8 @@ import com.tftcoach.app.data.local.model.BenchUnitSnapshot
 import com.tftcoach.app.data.local.model.BoardUnitSnapshot
 import com.tftcoach.app.data.local.model.RankTier
 import com.tftcoach.app.data.remote.model.AiRequest
+import com.tftcoach.app.data.security.MatchQueueMode
+import com.tftcoach.app.data.security.PlaystyleGoal
 import com.tftcoach.app.domain.vision.ContestedPoolSummary
 import com.tftcoach.app.domain.vision.GameFrameObservation
 import kotlinx.serialization.SerialName
@@ -24,6 +26,7 @@ data class TacticalContextBundle(
     val triggerContext: String,
     val selectedMetaComps: List<MetaCompEntity>,
     val appliedLessons: List<AiLessonEntity>,
+    val tacticalPlan: TacticalPlanSnapshot? = null,
     val request: AiRequest
 )
 
@@ -41,6 +44,18 @@ private data class GameStatePromptPayload(
     val hp: Int? = null,
     @SerialName("prep_seconds")
     val prepSeconds: Int? = null,
+    @SerialName("queue_mode")
+    val queueMode: String = "NORMAL",
+    @SerialName("playstyle")
+    val playstyle: String = "SAFE_2_STAR",
+    @SerialName("sim_action")
+    val simAction: String? = null,
+    @SerialName("sim_hold_3r_gold")
+    val simHold3RoundsGold: Int? = null,
+    @SerialName("roll_floor_gold")
+    val rollFloorGold: Int? = null,
+    @SerialName("top4_est_pct")
+    val top4EstPercent: Int? = null,
     @SerialName("shop")
     val shop: List<String> = emptyList(),
     @SerialName("board")
@@ -63,6 +78,14 @@ private data class ScoutDataPromptPayload(
     val contestedCopies: Int,
     @SerialName("remaining_pool")
     val remainingPool: Map<String, Int> = emptyMap(),
+    @SerialName("carry_hit_pct")
+    val carryHitPercent: Double? = null,
+    @SerialName("carry_exp_gold")
+    val carryExpectedGold: Int? = null,
+    @SerialName("can_chase_3star")
+    val canChase3Star: Boolean? = null,
+    @SerialName("suggested_pivot")
+    val suggestedPivot: String? = null,
     @SerialName("opponents")
     val opponents: List<OpponentScoutPromptItem> = emptyList()
 )
@@ -83,6 +106,8 @@ private data class MetaContextPromptPayload(
     val patch: String,
     @SerialName("target_comp")
     val targetComp: String? = null,
+    @SerialName("ranked_open_comps")
+    val rankedOpenComps: List<String> = emptyList(),
     @SerialName("meta_comps")
     val metaComps: List<MetaCompPromptItem> = emptyList(),
     @SerialName("champions")
@@ -198,6 +223,15 @@ class TacticalContextBuilder(
         ).take(maxComps)
     }
 
+    fun extractCategoryKeyword(triggerContext: String): String = when {
+        triggerContext.contains("contested") -> "contested"
+        triggerContext.contains("rolldown") -> "rolldown"
+        triggerContext.contains("item_slam") -> "item_slam"
+        triggerContext.contains("low_hp") || triggerContext.contains("stabilize") -> "stabilize"
+        triggerContext.contains("econ") -> "econ"
+        else -> ""
+    }
+
     /**
      * Renders [PromptTemplates.COACH_SYSTEM_PROMPT] with compact JSON payloads for:
      * - `{{USER_RANK}}`
@@ -219,7 +253,10 @@ class TacticalContextBuilder(
         itemsCatalog: List<ItemEntity> = emptyList(),
         boardUnits: List<BoardUnitSnapshot> = emptyList(),
         benchUnits: List<BenchUnitSnapshot> = emptyList(),
-        triggerReason: String
+        triggerReason: String,
+        queueMode: MatchQueueMode = MatchQueueMode.NORMAL,
+        playstyleGoal: PlaystyleGoal = PlaystyleGoal.SAFE_2_STAR,
+        tacticalPlan: TacticalPlanSnapshot? = null
     ): TacticalContextBundle {
         val stage = observation.stage?.takeIf { it.isNotBlank() } ?: "unknown"
         val triggerContext = deriveTriggerContext(observation, contestedSummary, isHighElo)
@@ -228,7 +265,7 @@ class TacticalContextBuilder(
         val boundedLessons = relevantLessons.take(MAX_APPLIED_LESSONS)
 
         // 1. {{USER_RANK}}
-        val userRankText = "${rankTier.displayNameVi} (${rankTier.name})"
+        val userRankText = "${rankTier.displayNameVi} (${rankTier.name}) | ${queueMode.shortLabel} | ${playstyleGoal.shortLabel}"
 
         // 2. {{GAME_STATE_JSON}}
         val itemBenchLabels = observation.itemBenchSlots
@@ -244,6 +281,12 @@ class TacticalContextBuilder(
             level = observation.level,
             hp = observation.hp,
             prepSeconds = observation.prepRemainingSeconds,
+            queueMode = queueMode.name,
+            playstyle = playstyleGoal.name,
+            simAction = tacticalPlan?.recommendedAction?.name,
+            simHold3RoundsGold = tacticalPlan?.simulation?.projectedGoldHold3Rounds,
+            rollFloorGold = tacticalPlan?.simulation?.recommendedRollFloorGold,
+            top4EstPercent = tacticalPlan?.estimatedTop4ChancePercent,
             shop = observation.recognizedShopChampionNames(),
             board = boardUnits.take(10).map { "${it.name} ${it.safeStarLevel}*" },
             bench = benchUnits.take(9).map { "${it.name} ${it.safeStarLevel}*" },
@@ -258,11 +301,19 @@ class TacticalContextBuilder(
             val displayName = champById[champId]?.name ?: champId
             remainingPoolByName[displayName] = remaining
         }
+        val carryOdds = tacticalPlan?.primaryCarryOdds
+        val pivotSuggestionText = tacticalPlan?.suggestedPivot?.let { pivot ->
+            "${pivot.comp.compName} (Score ${pivot.totalScore}, ${pivot.contestedOpponents} tranh)"
+        }
         val scoutPayload = ScoutDataPromptPayload(
             scoutedBoardsCount = contestedSummary.scoutedBoards.size,
             contestedOpponents = contestedSummary.totalContestedOpponents,
             contestedCopies = contestedSummary.totalContestedCopies,
             remainingPool = remainingPoolByName,
+            carryHitPercent = carryOdds?.hitInBudgetChancePercent,
+            carryExpectedGold = carryOdds?.expectedGoldPerCopy,
+            canChase3Star = carryOdds?.canSafelyChase3Star,
+            suggestedPivot = pivotSuggestionText,
             opponents = contestedSummary.scoutedBoards.values.take(4).map { opp ->
                 OpponentScoutPromptItem(
                     name = opp.opponentName,
@@ -300,9 +351,15 @@ class TacticalContextBuilder(
             heldItemIds = observation.itemBenchSlots.mapNotNull { it.matchedItemId }.toSet()
         )
 
+        val rankedOpenSummary = tacticalPlan?.rankedComps
+            ?.take(3)
+            ?.map { "${it.comp.compName} [${it.comp.tier.name}, score=${it.totalScore}, tranh=${it.contestedOpponents}]" }
+            .orEmpty()
+
         val metaPayload = MetaContextPromptPayload(
             patch = patchVersion,
             targetComp = targetComp?.compName,
+            rankedOpenComps = rankedOpenSummary,
             metaComps = relevantCompsSlice.map { comp ->
                 MetaCompPromptItem(
                     name = comp.compName,
@@ -337,12 +394,13 @@ class TacticalContextBuilder(
             pastLessons = pastLessonsText
         )
 
-        val userPrompt = "Tình huống: $triggerReason (Stage $stage, trigger=$triggerContext). Đọc ngay lệnh chiến thuật ngắn gọn nhất theo đúng quy tắc đầu ra."
+        val simHint = tacticalPlan?.let { " | Gợi ý toán học: ${it.recommendedAction.badgeLabelVi}" }.orEmpty()
+        val userPrompt = "Tình huống: $triggerReason (Stage $stage, trigger=$triggerContext$simHint). Đọc ngay lệnh chiến thuật ngắn gọn nhất theo đúng quy tắc đầu ra."
 
         val request = AiRequest(
             systemPrompt = renderedSystemPrompt,
             userPrompt = userPrompt,
-            temperature = 0.25,
+            temperature = 0.2,
             maxOutputTokens = MAX_VOICE_OUTPUT_TOKENS,
             expectJson = false
         )
@@ -352,6 +410,7 @@ class TacticalContextBuilder(
             triggerContext = triggerContext,
             selectedMetaComps = relevantCompsSlice,
             appliedLessons = boundedLessons,
+            tacticalPlan = tacticalPlan,
             request = request
         )
     }

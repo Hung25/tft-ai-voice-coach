@@ -81,6 +81,21 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
         refreshState()
     }
 
+    fun setMatchQueueMode(mode: MatchQueueMode) {
+        prefs.edit().putString(KEY_MATCH_QUEUE_MODE, mode.name).apply()
+        refreshState()
+    }
+
+    fun setPlaystyleGoal(goal: PlaystyleGoal) {
+        prefs.edit().putString(KEY_PLAYSTYLE_GOAL, goal.name).apply()
+        refreshState()
+    }
+
+    fun setOverlayHudSize(size: OverlayHudSize) {
+        prefs.edit().putString(KEY_OVERLAY_HUD_SIZE, size.name).apply()
+        refreshState()
+    }
+
     fun setMetaDataUrl(url: String) {
         val sanitized = url.trim().ifEmpty { CoachSettings.DEFAULT_META_DATA_URL }
         prefs.edit().putString(KEY_META_DATA_URL, sanitized).apply()
@@ -115,6 +130,15 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
         } else {
             null
         }
+        val matchQueueMode = MatchQueueMode.fromString(
+            prefs.getString(KEY_MATCH_QUEUE_MODE, MatchQueueMode.NORMAL.name)
+        )
+        val playstyleGoal = PlaystyleGoal.fromString(
+            prefs.getString(KEY_PLAYSTYLE_GOAL, PlaystyleGoal.SAFE_2_STAR.name)
+        )
+        val overlayHudSize = OverlayHudSize.fromString(
+            prefs.getString(KEY_OVERLAY_HUD_SIZE, OverlayHudSize.MEDIUM.name)
+        )
         return CoachSettings(
             provider = provider,
             hasGeminiKey = !prefs.getString(KEY_GEMINI_API_KEY, null).isNullOrBlank(),
@@ -125,6 +149,9 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
                 ?.takeIf { it.isNotBlank() } ?: AiProvider.OPENAI.defaultModel,
             rankTier = rankTier,
             highEloModeOverride = highEloOverride,
+            matchQueueMode = matchQueueMode,
+            playstyleGoal = playstyleGoal,
+            overlayHudSize = overlayHudSize,
             metaDataUrl = prefs.getString(KEY_META_DATA_URL, CoachSettings.DEFAULT_META_DATA_URL)
                 ?.takeIf { it.isNotBlank() && it != CoachSettings.LEGACY_PLACEHOLDER_META_DATA_URL }
                 ?: CoachSettings.DEFAULT_META_DATA_URL,
@@ -151,6 +178,9 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
         private const val KEY_OPENAI_MODEL = "model_openai"
         private const val KEY_RANK_TIER = "user_rank_tier"
         private const val KEY_HIGH_ELO_OVERRIDE = "high_elo_override"
+        private const val KEY_MATCH_QUEUE_MODE = "match_queue_mode"
+        private const val KEY_PLAYSTYLE_GOAL = "playstyle_goal"
+        private const val KEY_OVERLAY_HUD_SIZE = "overlay_hud_size"
         private const val KEY_META_DATA_URL = "meta_data_url"
         private const val KEY_ACTIVE_PATCH = "active_patch_version"
         private const val KEY_LAST_SYNC_TS = "last_sync_timestamp"

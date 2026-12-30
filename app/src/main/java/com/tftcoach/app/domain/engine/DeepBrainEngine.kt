@@ -80,6 +80,7 @@ class DeepBrainEngine(
     private val aiClient: UnifiedAiCoachClient,
     private val ttsManager: StreamingTTSManager,
     private val contextBuilder: TacticalContextBuilder = TacticalContextBuilder(),
+    private val tacticalSimulator: TacticalSimulationEngine = TacticalSimulationEngine(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
@@ -95,6 +96,8 @@ class DeepBrainEngine(
     private val _lastDeliveredAdvice = MutableStateFlow("")
     val lastDeliveredAdvice: StateFlow<String> = _lastDeliveredAdvice.asStateFlow()
 
+    private val appliedLessonIdsInMatch = LinkedHashSet<Long>()
+
     private var activeJob: Job? = null
     private var activePrefetchDedupeKey: String? = null
     private var prefetchedAdvice: PrefetchedAdvice? = null
@@ -103,6 +106,10 @@ class DeepBrainEngine(
     private var inFlightBuffer: StringBuilder? = null
     private var inFlightLivePipeEnabled: Boolean = false
     private var inFlightStage: String? = null
+
+    fun getAppliedLessonIdsInCurrentMatch(): Set<Long> = synchronized(stateLock) {
+        appliedLessonIdsInMatch.toSet()
+    }
 
     /**
      * Launches background Combat / Post-Scout Pre-fetching so the next round's tactical command
@@ -257,6 +264,7 @@ class DeepBrainEngine(
             inFlightBuffer = null
             inFlightLivePipeEnabled = false
             inFlightStage = null
+            appliedLessonIdsInMatch.clear()
         }
         _state.value = DeepBrainState.Idle
         _lastDeliveredAdvice.value = ""
@@ -374,30 +382,64 @@ class DeepBrainEngine(
         val patch = settings.activePatchVersion
         val rankTier = settings.rankTier
         val isHighElo = settings.isHighEloCoachEnabled
+        val queueMode = settings.matchQueueMode
+        val playstyleGoal = settings.playstyleGoal
 
         val triggerContext = contextBuilder.deriveTriggerContext(
             observation = observation,
             contestedSummary = contestedSummary,
             isHighElo = isHighElo
         )
+        val categoryKeyword = contextBuilder.extractCategoryKeyword(triggerContext)
 
-        val allComps = database.metaCompDao().getTopCompsByPatch(patchVersion = patch, limit = 12)
+        val allComps = database.metaCompDao().getTopCompsByPatch(patchVersion = patch, limit = 16)
         val champions = database.championDao().getAll()
         val items = database.itemDao().getAll()
         val relevantLessons = database.aiLessonDao().getTopRelevantLessons(
             patchVersion = patch,
             rankTier = rankTier,
             triggerContext = triggerContext,
-            limit = TacticalContextBuilder.MAX_APPLIED_LESSONS
+            limit = TacticalContextBuilder.MAX_APPLIED_LESSONS,
+            categoryKeyword = categoryKeyword
         )
 
-        val relevantComps = contextBuilder.selectRelevantMetaComps(
-            allComps = allComps,
-            targetCompId = targetComp?.compId,
-            shopChampionIds = observation.recognizedShopChampionIds(),
+        synchronized(stateLock) {
+            relevantLessons.forEach { lesson ->
+                if (lesson.lessonId > 0L) {
+                    appliedLessonIdsInMatch.add(lesson.lessonId)
+                }
+            }
+        }
+
+        val tacticalPlan = tacticalSimulator.analyze(
+            observation = observation,
             contestedSummary = contestedSummary,
-            maxComps = 3
+            targetComp = targetComp,
+            allMetaComps = allComps,
+            championsCatalog = champions,
+            itemsCatalog = items,
+            rankTier = rankTier,
+            isHighElo = isHighElo,
+            queueMode = queueMode,
+            playstyleGoal = playstyleGoal
         )
+
+        val relevantComps = if (tacticalPlan.rankedComps.isNotEmpty()) {
+            val ranked = tacticalPlan.rankedComps.map { it.comp }
+            if (targetComp != null && ranked.none { it.compId == targetComp.compId }) {
+                (listOf(targetComp) + ranked).take(3)
+            } else {
+                ranked.take(3)
+            }
+        } else {
+            contextBuilder.selectRelevantMetaComps(
+                allComps = allComps,
+                targetCompId = targetComp?.compId,
+                shopChampionIds = observation.recognizedShopChampionIds(),
+                contestedSummary = contestedSummary,
+                maxComps = 3
+            )
+        }
 
         contextBuilder.buildTacticalContext(
             observation = observation,
@@ -410,7 +452,10 @@ class DeepBrainEngine(
             relevantLessons = relevantLessons,
             championsCatalog = champions,
             itemsCatalog = items,
-            triggerReason = reason
+            triggerReason = reason,
+            queueMode = queueMode,
+            playstyleGoal = playstyleGoal,
+            tacticalPlan = tacticalPlan
         )
     }
 

@@ -1,6 +1,9 @@
 package com.tftcoach.app.domain.engine
 
 import com.tftcoach.app.data.local.AppDatabase
+import com.tftcoach.app.data.local.entity.AiLessonEntity
+import com.tftcoach.app.data.local.entity.ChampionEntity
+import com.tftcoach.app.data.local.entity.ItemEntity
 import com.tftcoach.app.data.local.entity.MatchHistoryEntity
 import com.tftcoach.app.data.local.entity.MetaCompEntity
 import com.tftcoach.app.data.remote.client.UnifiedAiCoachClient
@@ -32,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Unified reactive snapshot of the active live coaching session consumed by both Main UI and
- * Floating Overlay Service.
+ * Read-Only Floating Tactical HUD Service.
  */
 data class CoachSessionUiState(
     val isRunning: Boolean = false,
@@ -40,6 +43,9 @@ data class CoachSessionUiState(
     val selectedTargetComp: MetaCompEntity? = null,
     val latestObservation: GameFrameObservation? = null,
     val contestedSummary: ContestedPoolSummary = ContestedPoolSummary(),
+    val tacticalPlan: TacticalPlanSnapshot? = null,
+    val availableMetaComps: List<MetaCompEntity> = emptyList(),
+    val activeLessons: List<AiLessonEntity> = emptyList(),
     val deepBrainState: DeepBrainState = DeepBrainState.Idle,
     val latestSubtitle: String = "",
     val lastSpokenAdvice: String = "",
@@ -50,10 +56,11 @@ data class CoachSessionUiState(
 /**
  * End-to-end live session coordinator wiring:
  * - Phase 3 [ScreenCaptureCoordinator] capture & scouting events
- * - Phase 4 [FastBrainEngine] (< 50ms local alerts) & [DeepBrainEngine] (Combat/Post-Scout Pre-fetching)
+ * - Phase 4 [FastBrainEngine] (< 50ms local alerts), [TacticalSimulationEngine] (exact TFT
+ *   shop/pool math & 3-round econ/XP/roll simulator), and [DeepBrainEngine] (Combat/Post-Scout Pre-fetching)
  * - Phase 1 Room DB (`match_history` + `round_snapshots` FK-verified recording)
  * - Phase 2 [StreamingTTSManager] voice playback & subtitle sync
- * - Phase 4 [PostGameReflectionEngine] automatic Top 5-8 self-learning
+ * - Phase 4 [PostGameReflectionEngine] automatic Top 5-8 self-learning & Top 1-4 lesson reinforcement
  */
 class CoachSessionOrchestrator(
     private val database: AppDatabase,
@@ -62,11 +69,13 @@ class CoachSessionOrchestrator(
     private val ttsManager: StreamingTTSManager,
     private val captureCoordinator: ScreenCaptureCoordinator = ScreenCaptureCoordinator.Shared,
     val fastBrainEngine: FastBrainEngine = FastBrainEngine(),
+    val tacticalSimulator: TacticalSimulationEngine = TacticalSimulationEngine(),
     val deepBrainEngine: DeepBrainEngine = DeepBrainEngine(
         database = database,
         securePrefs = securePrefs,
         aiClient = aiClient,
-        ttsManager = ttsManager
+        ttsManager = ttsManager,
+        tacticalSimulator = tacticalSimulator
     ),
     val reflectionEngine: PostGameReflectionEngine = PostGameReflectionEngine(
         database = database,
@@ -80,6 +89,7 @@ class CoachSessionOrchestrator(
     private val closed = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + defaultDispatcher)
     private val matchLock = Any()
+    private val catalogLock = Any()
     private val snapshotMutex = kotlinx.coroutines.sync.Mutex()
 
     private val _sessionState = MutableStateFlow(CoachSessionUiState())
@@ -92,9 +102,15 @@ class CoachSessionOrchestrator(
     private var lastAutoAdvisedStage: String? = null
     private var lastKnownLevel: Int = 1
     private var lastKnownHp: Int = 100
+    private var previousStageHp: Int = 100
+    private var lastHpStage: String? = null
+
+    private var cachedMetaComps: List<MetaCompEntity> = emptyList()
+    private var cachedChampions: List<ChampionEntity> = emptyList()
+    private var cachedItems: List<ItemEntity> = emptyList()
 
     /**
-     * Starts observing capture events, TTS subtitles, and DeepBrain state. Idempotent.
+     * Starts observing capture events, TTS subtitles, Room meta/lessons, and DeepBrain state. Idempotent.
      */
     fun startListening() {
         if (closed.get() || eventCollectorJob?.isActive == true) return
@@ -123,11 +139,36 @@ class CoachSessionOrchestrator(
             launch {
                 captureCoordinator.contestedPoolSummary.collect { summary ->
                     _sessionState.update { it.copy(contestedSummary = summary) }
+                    recomputeTacticalPlan()
                 }
             }
             launch {
                 securePrefs.settingsFlow.collect { settings ->
                     ttsManager.applyVoiceSettings(settings.ttsSpeechRate, settings.ttsPitch)
+                    recomputeTacticalPlan()
+                }
+            }
+            launch(ioDispatcher) {
+                database.metaCompDao().observeAll().collect { comps ->
+                    synchronized(catalogLock) { cachedMetaComps = comps }
+                    _sessionState.update { it.copy(availableMetaComps = comps) }
+                    recomputeTacticalPlan()
+                }
+            }
+            launch(ioDispatcher) {
+                database.championDao().observeAll().collect { champs ->
+                    synchronized(catalogLock) { cachedChampions = champs }
+                    recomputeTacticalPlan()
+                }
+            }
+            launch(ioDispatcher) {
+                database.itemDao().observeAll().collect { items ->
+                    synchronized(catalogLock) { cachedItems = items }
+                }
+            }
+            launch(ioDispatcher) {
+                database.aiLessonDao().observeAllLessons().collect { lessons ->
+                    _sessionState.update { it.copy(activeLessons = lessons.take(6)) }
                 }
             }
         }
@@ -153,14 +194,32 @@ class CoachSessionOrchestrator(
 
     /**
      * Selects a target [MetaCompEntity] for FastBrain shop alerts, Semi-Auto Scouting contested
-     * counting, and DeepBrain tactical recommendations.
+     * counting, TacticalSimulationEngine roll odds, and DeepBrain tactical recommendations.
      */
     suspend fun selectTargetComp(metaComp: MetaCompEntity?) {
-        val champions = withContext(ioDispatcher) { database.championDao().getAll() }
+        val activePatch = securePrefs.currentSettings.activePatchVersion
+        val (champions, comps, items) = withContext(ioDispatcher) {
+            Triple(
+                database.championDao().getAll(),
+                database.metaCompDao().getTopCompsByPatch(patchVersion = activePatch, limit = 20),
+                database.itemDao().getAll()
+            )
+        }
+        synchronized(catalogLock) {
+            cachedChampions = champions
+            cachedMetaComps = comps
+            cachedItems = items
+        }
         fastBrainEngine.setTargetComp(metaComp, champions)
         val trackedIds = fastBrainEngine.currentTargetChampionIds()
         captureCoordinator.updateTrackedChampions(trackedIds)
-        _sessionState.update { it.copy(selectedTargetComp = metaComp) }
+        _sessionState.update {
+            it.copy(
+                selectedTargetComp = metaComp,
+                availableMetaComps = comps
+            )
+        }
+        recomputeTacticalPlan()
     }
 
     /**
@@ -197,8 +256,9 @@ class CoachSessionOrchestrator(
     }
 
     /**
-     * Finalizes the active (or latest) match with placement 1..8 and runs self-learning reflection
-     * automatically if the player placed Top 5-8.
+     * Finalizes the active (or latest) match with placement 1..8:
+     * - Top 1-4: Reinforces proven `ai_lessons` applied during this match.
+     * - Top 5-8: Runs quantitative mistake diagnosis + LLM reflection automatically.
      */
     suspend fun finishMatchAndReflect(
         finalPlacement: Int,
@@ -214,11 +274,13 @@ class CoachSessionOrchestrator(
         val compName = compPlayedOverride?.trim()?.takeIf { it.isNotEmpty() }
             ?: _sessionState.value.selectedTargetComp?.compName
             ?: "Flex"
+        val appliedLessons = deepBrainEngine.getAppliedLessonIdsInCurrentMatch()
 
         val result = reflectionEngine.recordPlacementAndReflect(
             matchId = resolvedMatchId,
             finalPlacement = finalPlacement,
-            compPlayed = compName
+            compPlayed = compName,
+            appliedLessonIds = appliedLessons
         )
 
         if (explicitMatchId == null || explicitMatchId == synchronized(matchLock) { activeMatchId }) {
@@ -234,6 +296,8 @@ class CoachSessionOrchestrator(
             lastAutoAdvisedStage = null
             lastKnownLevel = 1
             lastKnownHp = 100
+            previousStageHp = 100
+            lastHpStage = null
         }
         fastBrainEngine.resetForNewMatch()
         deepBrainEngine.resetForNewMatch()
@@ -243,6 +307,7 @@ class CoachSessionOrchestrator(
                 activeMatchId = null,
                 latestObservation = null,
                 contestedSummary = ContestedPoolSummary(),
+                tacticalPlan = null,
                 recentAlerts = emptyList(),
                 snapshotsRecordedCount = 0
             )
@@ -254,9 +319,25 @@ class CoachSessionOrchestrator(
             is CaptureEvent.FrameAnalyzed -> handleFrameAnalyzed(event)
             is CaptureEvent.OpponentScouted -> {
                 _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
+                val updatedPlan = recomputeTacticalPlan()
+                val latestObs = _sessionState.value.latestObservation
+                if (latestObs != null && updatedPlan != null) {
+                    val pivotAlerts = fastBrainEngine.evaluate(
+                        observation = latestObs,
+                        isHighEloMode = securePrefs.currentSettings.isHighEloCoachEnabled,
+                        tacticalPlan = updatedPlan
+                    ).filter { it.type == FastAlertType.CONTESTED_PIVOT_WARNING }
+                    if (pivotAlerts.isNotEmpty()) {
+                        fastBrainEngine.dispatchAlerts(pivotAlerts, ttsManager)
+                        _sessionState.update { state ->
+                            state.copy(recentAlerts = (pivotAlerts + state.recentAlerts).take(MAX_RECENT_ALERTS))
+                        }
+                    }
+                }
             }
             is CaptureEvent.ScoutingSessionFinished -> {
                 _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
+                recomputeTacticalPlan()
                 val latestObs = _sessionState.value.latestObservation ?: return
                 if (event.scoutedOpponentsCount > 0) {
                     deepBrainEngine.prefetchForNextRound(
@@ -272,14 +353,32 @@ class CoachSessionOrchestrator(
 
     private suspend fun handleFrameAnalyzed(event: CaptureEvent.FrameAnalyzed) {
         val obs = event.observation
-        obs.level?.let { lastKnownLevel = it }
-        obs.hp?.let { lastKnownHp = it }
+        val hpDelta = synchronized(matchLock) {
+            obs.level?.let { lastKnownLevel = it }
+            val currentHp = obs.hp
+            val currentStage = obs.stage
+            if (currentHp != null) {
+                if (!currentStage.isNullOrBlank() && currentStage != lastHpStage) {
+                    previousStageHp = lastKnownHp
+                    lastHpStage = currentStage
+                }
+                lastKnownHp = currentHp
+            }
+            lastKnownHp - previousStageHp
+        }
 
         _sessionState.update { it.copy(latestObservation = obs) }
 
-        // 1. FastBrainEngine (< 50ms local reflex rules)
+        // 0. Quantitative Tactical Simulation (< 5ms pure Kotlin, drives both HUD and FastBrain)
+        val tacticalPlan = recomputeTacticalPlan(explicitObs = obs, recentHpDelta = hpDelta)
+
+        // 1. FastBrainEngine (< 50ms local reflex rules including instant pivot & low-HP safety)
         val isHighElo = securePrefs.currentSettings.isHighEloCoachEnabled
-        val fastAlerts = fastBrainEngine.evaluate(obs, isHighEloMode = isHighElo)
+        val fastAlerts = fastBrainEngine.evaluate(
+            observation = obs,
+            isHighEloMode = isHighElo,
+            tacticalPlan = tacticalPlan
+        )
         if (fastAlerts.isNotEmpty()) {
             fastBrainEngine.dispatchAlerts(fastAlerts, ttsManager)
             _sessionState.update { state ->
@@ -322,6 +421,40 @@ class CoachSessionOrchestrator(
                 synchronized(matchLock) { lastAutoAdvisedStage = stage }
             }
         }
+    }
+
+    private fun recomputeTacticalPlan(
+        explicitObs: GameFrameObservation? = null,
+        recentHpDelta: Int = synchronized(matchLock) { lastKnownHp - previousStageHp }
+    ): TacticalPlanSnapshot? {
+        val currentState = _sessionState.value
+        val obs = explicitObs ?: currentState.latestObservation ?: GameFrameObservation(
+            timestampMillis = clockMillis(),
+            stage = "2-1",
+            gold = 10,
+            level = 3,
+            hp = 100,
+            phase = GamePhase.PLANNING
+        )
+        val (comps, champs, items) = synchronized(catalogLock) {
+            Triple(cachedMetaComps, cachedChampions, cachedItems)
+        }
+        val settings = securePrefs.currentSettings
+        val plan = tacticalSimulator.analyze(
+            observation = obs,
+            contestedSummary = currentState.contestedSummary,
+            targetComp = currentState.selectedTargetComp,
+            allMetaComps = comps,
+            championsCatalog = champs,
+            itemsCatalog = items,
+            rankTier = settings.rankTier,
+            isHighElo = settings.isHighEloCoachEnabled,
+            queueMode = settings.matchQueueMode,
+            playstyleGoal = settings.playstyleGoal,
+            recentHpDelta = recentHpDelta
+        )
+        _sessionState.update { it.copy(tacticalPlan = plan) }
+        return plan
     }
 
     private fun persistStageSnapshotAsync(

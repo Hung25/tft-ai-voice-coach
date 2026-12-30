@@ -13,7 +13,9 @@ import com.tftcoach.app.service.StreamingTTSManager
 enum class FastAlertType {
     TARGET_CHAMPION_IN_SHOP,
     INTEREST_THRESHOLD_REACHED,
-    UNSLAMMED_ITEMS_LOW_TIMER
+    UNSLAMMED_ITEMS_LOW_TIMER,
+    CONTESTED_PIVOT_WARNING,
+    LOW_HP_STABILIZE
 }
 
 /**
@@ -40,12 +42,15 @@ data class FastBrainAlert(
 /**
  * "Não Nhanh" — Ultra-low-latency local Kotlin tactical engine (< 50ms, zero API calls).
  *
- * Enforces three deterministic hard rules:
+ * Enforces five deterministic hard rules:
  * 1. Immediate urgent alert (`QUEUE_FLUSH`) whenever any of the 5 shop slots contains a champion
  *    belonging to the active target composition.
  * 2. Interest bracket reminder when crossing 10 / 20 / 30 / 40 / 50 gold thresholds.
  * 3. High-Elo item-slam alert (`QUEUE_FLUSH`) when < 8 seconds of planning remain and the player
  *    still has >= 2 uncombined item components sitting on the item bench.
+ * 4. Instant counter-scout pivot warning when >= 2 opponents contest the target comp and a clear
+ *    uncontested pivot is available.
+ * 5. Emergency low-HP stabilization alert when HP <= 30 with >= 24 unspent gold during Planning.
  */
 class FastBrainEngine(
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
@@ -64,6 +69,9 @@ class FastBrainEngine(
     private var lastAnnouncedInterestBracketInStage: Int = 0
     private var lastLowTimerItemAlertStage: String? = null
     private var lastLowTimerItemAlertMs: Long = 0L
+    private var lastPivotAlertKey: String? = null
+    private var lastPivotAlertMs: Long = 0L
+    private var lastLowHpAlertStage: String? = null
 
     /**
      * Configures the target champion list from a selected [MetaCompEntity] and Room DB catalog.
@@ -76,6 +84,7 @@ class FastBrainEngine(
             targetChampionsById.clear()
             targetChampionNamesByCanonical.clear()
             lastShopAlertKey = null
+            lastPivotAlertKey = null
 
             if (metaComp == null) return
             val catalogById = championCatalog.associateBy { it.id }
@@ -106,6 +115,7 @@ class FastBrainEngine(
             targetChampionsById.clear()
             targetChampionNamesByCanonical.clear()
             lastShopAlertKey = null
+            lastPivotAlertKey = null
             for ((id, name) in championsById) {
                 val cleanId = id.trim()
                 val cleanName = name.trim()
@@ -126,7 +136,8 @@ class FastBrainEngine(
      */
     fun evaluate(
         observation: GameFrameObservation,
-        isHighEloMode: Boolean
+        isHighEloMode: Boolean,
+        tacticalPlan: TacticalPlanSnapshot? = null
     ): List<FastBrainAlert> {
         val startNs = System.nanoTime()
         val now = clockMillis()
@@ -142,6 +153,12 @@ class FastBrainEngine(
             // Rule 3: High-Elo unslammed item components with < 8 seconds of prep remaining
             if (isHighEloMode) {
                 evaluateLowTimerItemsRuleLocked(observation, now)?.let(alerts::add)
+            }
+
+            // Rule 4: Instant counter-scout pivot warning from live TacticalSimulationEngine
+            if (tacticalPlan != null) {
+                evaluateContestedPivotRuleLocked(observation, tacticalPlan, now)?.let(alerts::add)
+                evaluateLowHpStabilizeRuleLocked(observation, tacticalPlan, now)?.let(alerts::add)
             }
         }
 
@@ -179,6 +196,9 @@ class FastBrainEngine(
             lastAnnouncedInterestBracketInStage = 0
             lastLowTimerItemAlertStage = null
             lastLowTimerItemAlertMs = 0L
+            lastPivotAlertKey = null
+            lastPivotAlertMs = 0L
+            lastLowHpAlertStage = null
         }
     }
 
@@ -302,10 +322,61 @@ class FastBrainEngine(
         )
     }
 
+    private fun evaluateContestedPivotRuleLocked(
+        observation: GameFrameObservation,
+        plan: TacticalPlanSnapshot,
+        nowMillis: Long
+    ): FastBrainAlert? {
+        if (plan.recommendedAction != TacticalActionType.PIVOT_COMP) return null
+        val pivot = plan.suggestedPivot ?: return null
+        val stage = observation.stage ?: "unknown"
+        val key = "pivot:$stage:${pivot.comp.compId}"
+        if (key == lastPivotAlertKey && (nowMillis - lastPivotAlertMs) < PIVOT_REPEAT_COOLDOWN_MS) {
+            return null
+        }
+
+        lastPivotAlertKey = key
+        lastPivotAlertMs = nowMillis
+        return FastBrainAlert(
+            type = FastAlertType.CONTESTED_PIVOT_WARNING,
+            priority = AlertPriority.URGENT_INTERRUPT,
+            spokenMessage = "Tranh bài nặng rồi, xoay sang ${pivot.comp.compName} đang trống ngay!",
+            dedupKey = key,
+            timestampMillis = nowMillis
+        )
+    }
+
+    private fun evaluateLowHpStabilizeRuleLocked(
+        observation: GameFrameObservation,
+        plan: TacticalPlanSnapshot,
+        nowMillis: Long
+    ): FastBrainAlert? {
+        if (observation.phase != GamePhase.PLANNING) return null
+        val hp = observation.hp ?: return null
+        val gold = observation.gold ?: return null
+        if (hp > CRITICAL_HP_THRESHOLD || gold < MIN_UNSPENT_GOLD_LOW_HP) return null
+
+        val stage = observation.stage ?: "unknown"
+        if (stage == lastLowHpAlertStage) return null
+
+        lastLowHpAlertStage = stage
+        val floor = plan.simulation.recommendedRollFloorGold
+        return FastBrainAlert(
+            type = FastAlertType.LOW_HP_STABILIZE,
+            priority = AlertPriority.URGENT_INTERRUPT,
+            spokenMessage = "Máu chỉ còn $hp mà dư $gold vàng, xả roll về $floor vàng giữ Top 4 ngay!",
+            dedupKey = "lowhp:$stage",
+            timestampMillis = nowMillis
+        )
+    }
+
     companion object {
         const val LOW_TIMER_THRESHOLD_SECONDS: Int = 8
         const val MIN_UNSLAMMED_COMPONENTS_FOR_ALERT: Int = 2
+        const val CRITICAL_HP_THRESHOLD: Int = 30
+        const val MIN_UNSPENT_GOLD_LOW_HP: Int = 24
         private const val SHOP_REPEAT_COOLDOWN_MS: Long = 12_000L
         private const val LOW_TIMER_REPEAT_COOLDOWN_MS: Long = 20_000L
+        private const val PIVOT_REPEAT_COOLDOWN_MS: Long = 45_000L
     }
 }
