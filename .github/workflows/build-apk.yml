@@ -2,10 +2,7 @@ name: Build TFT AI Voice Coach APK
 
 on:
   push:
-    branches: [ main, master ]
     tags: [ 'v*' ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
