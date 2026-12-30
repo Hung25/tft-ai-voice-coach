@@ -67,6 +67,29 @@ class TftCoachApplication : Application() {
         }
     }
 
+    /**
+     * Handles quick "Hỏi AI ngay" actions triggered from PiP RemoteActions or Notification buttons.
+     * Provides spoken guidance when API key or initial TFT frame is not yet ready.
+     */
+    fun requestLiveAdviceFromQuickAction() {
+        if (!sessionOrchestratorLazy.isInitialized()) {
+            captureCoordinator.requestImmediateCapture()
+            return
+        }
+        val settings = securePrefs.currentSettings
+        if (!settings.hasActiveProviderKey) {
+            ttsManager.speakUrgent("Chưa nhập API Key ${settings.provider.displayName} trong phần Cài đặt.")
+            return
+        }
+        val orchestrator = sessionOrchestratorLazy.value
+        if (orchestrator.sessionState.value.latestObservation == null) {
+            captureCoordinator.requestImmediateCapture()
+            ttsManager.speakUrgent("Đang quét màn hình trận đấu, đợi vài giây rồi hỏi lại nhé.")
+            return
+        }
+        orchestrator.requestLiveAdviceNow()
+    }
+
     override fun onTerminate() {
         if (sessionOrchestratorLazy.isInitialized()) {
             sessionOrchestratorLazy.value.close()

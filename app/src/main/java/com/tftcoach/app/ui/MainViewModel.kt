@@ -236,12 +236,29 @@ class MainViewModel(
         captureCoordinator.setCoachingActive(next)
     }
 
+    fun toggleManualScouting() {
+        val next = !captureCoordinator.isManualScoutingActive.value
+        if (next && !captureCoordinator.isCoachingActive.value) {
+            captureCoordinator.setCoachingActive(true)
+        }
+        captureCoordinator.setManualScoutingActive(next)
+    }
+
     fun requestLiveAdviceNow() {
         if (!_uiState.value.settings.hasActiveProviderKey) {
             setStatusBanner("Chưa có API Key cho ${_uiState.value.settings.provider.displayName}.")
             return
         }
+        if (_uiState.value.sessionState.latestObservation == null) {
+            captureCoordinator.requestImmediateCapture()
+            setStatusBanner("Đang quét khung hình TFT đầu tiên, hãy mở game rồi bấm lại.")
+            return
+        }
         sessionOrchestrator.requestLiveAdviceNow()
+    }
+
+    fun showStatusMessage(message: String) {
+        setStatusBanner(message)
     }
 
     fun testVoicePlayback() {

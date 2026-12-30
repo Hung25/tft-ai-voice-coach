@@ -1,6 +1,8 @@
 package com.tftcoach.app.ui
 
+import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.speech.tts.TextToSpeech
 import androidx.test.core.app.ApplicationProvider
 import com.tftcoach.app.data.local.AppDatabase
@@ -19,6 +21,7 @@ import com.tftcoach.app.data.remote.sync.DataSyncManager
 import com.tftcoach.app.data.security.AiProvider
 import com.tftcoach.app.data.security.SecurePreferencesManager
 import com.tftcoach.app.domain.engine.CoachSessionOrchestrator
+import com.tftcoach.app.service.CoachActionReceiver
 import com.tftcoach.app.service.FloatingOverlayService
 import com.tftcoach.app.service.ScreenCaptureCoordinator
 import com.tftcoach.app.service.ScreenCaptureService
@@ -125,6 +128,78 @@ class MainViewModelAndOverlayLifecycleTest {
     }
 
     @Test
+    fun coachActionReceiver_handlesToggleCoachScoutAndStopSafely() {
+        val shared = ScreenCaptureCoordinator.Shared
+        shared.resetMatchSession()
+        shared.setCoachingActive(true)
+        shared.setManualScoutingActive(false)
+        val receiver = CoachActionReceiver()
+
+        try {
+            receiver.onReceive(context, Intent(CoachActionReceiver.ACTION_TOGGLE_COACH))
+            assertFalse(shared.isCoachingActive.value)
+
+            // Enabling manual scouting while paused should also resume coaching automatically
+            receiver.onReceive(context, Intent(CoachActionReceiver.ACTION_TOGGLE_SCOUT))
+            assertTrue(shared.isCoachingActive.value)
+            assertTrue(shared.isManualScoutingActive.value)
+
+            // Toggling scout again turns scouting off while keeping coach active
+            receiver.onReceive(context, Intent(CoachActionReceiver.ACTION_TOGGLE_SCOUT))
+            assertTrue(shared.isCoachingActive.value)
+            assertFalse(shared.isManualScoutingActive.value)
+
+            // Stop action disables coaching and stops services cleanly without throwing
+            receiver.onReceive(context, Intent(CoachActionReceiver.ACTION_STOP_COACH))
+            assertFalse(shared.isCoachingActive.value)
+        } finally {
+            shared.resetMatchSession()
+            shared.setCoachingActive(true)
+        }
+    }
+
+    @Test
+    fun screenCaptureService_buildForegroundNotification_includesLiveTelemetrySubtitleAndQuickActions() {
+        val captureController = Robolectric.buildService(ScreenCaptureService::class.java)
+        val service = captureController.create().get()
+        try {
+            val activeNotification = service.buildForegroundNotification(
+                ScreenCaptureService.CaptureNotificationSnapshot(
+                    isCoachingActive = true,
+                    isScoutingActive = false,
+                    stage = "3-2",
+                    gold = 42,
+                    contestedOpponents = 2,
+                    subtitle = "Roll xuống 30 vàng tìm Ahri hai sao ngay."
+                )
+            )
+            val activeTitle = activeNotification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+            val activeText = activeNotification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue(activeTitle.contains("3-2"))
+            assertTrue(activeTitle.contains("42V"))
+            assertTrue(activeTitle.contains("Tranh 2 nhà"))
+            assertTrue(activeText.contains("Roll xuống 30 vàng tìm Ahri hai sao ngay."))
+            assertNotNull(activeNotification.contentIntent)
+            assertEquals(3, activeNotification.actions.size)
+            assertEquals("Tạm dừng", activeNotification.actions[0].title.toString())
+            assertEquals("Hỏi AI", activeNotification.actions[1].title.toString())
+            assertEquals("Dừng", activeNotification.actions[2].title.toString())
+
+            val pausedNotification = service.buildForegroundNotification(
+                ScreenCaptureService.CaptureNotificationSnapshot(
+                    isCoachingActive = false,
+                    isScoutingActive = false
+                )
+            )
+            val pausedTitle = pausedNotification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+            assertTrue(pausedTitle.contains("Tạm dừng"))
+            assertEquals("Tiếp tục", pausedNotification.actions[0].title.toString())
+        } finally {
+            captureController.destroy()
+        }
+    }
+
+    @Test
     fun mainViewModel_wiresSettingsTargetCompAndCascadingMatchDeleteCleanly() = runTest(testDispatcher) {
         val champion = ChampionEntity("TFT_Ahri", "Ahri", 4, listOf("Arcana"), "Orb", 20, 60, 10)
         val comp = MetaCompEntity(
@@ -186,6 +261,18 @@ class MainViewModelAndOverlayLifecycleTest {
         assertEquals(AiProvider.OPENAI, vm.uiState.value.settings.provider)
         assertTrue(vm.uiState.value.settings.hasOpenAiKey)
         assertTrue(vm.uiState.value.settings.isHighEloCoachEnabled)
+
+        // Manual scouting toggle from Dashboard/PiP updates coordinator & auto-resumes coaching
+        vm.toggleCoachingActive()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isCoachingActive)
+        vm.toggleManualScouting()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isCoachingActive)
+        assertTrue(vm.uiState.value.isManualScoutingActive)
+        vm.toggleManualScouting()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isManualScoutingActive)
 
         // Selecting target MetaComp updates both FastBrain and ScreenCaptureCoordinator tracked IDs
         vm.selectTargetComp(comp)

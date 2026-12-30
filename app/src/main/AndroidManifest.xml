@@ -37,13 +37,21 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
             android:exported="true"
+            android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Internal receiver handling Notification & PiP RemoteAction quick controls -->
+        <receiver
+            android:name=".service.CoachActionReceiver"
+            android:exported="false" />
 
         <!-- Read-Only MediaProjection Foreground Service (NO AccessibilityService) -->
         <service

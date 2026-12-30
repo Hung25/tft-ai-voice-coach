@@ -102,6 +102,7 @@ class CoachSessionOrchestrator(
         stateSyncJob = scope.launch {
             launch {
                 ttsManager.currentSubtitle.collect { subtitle ->
+                    captureCoordinator.publishSubtitle(subtitle)
                     _sessionState.update { it.copy(latestSubtitle = subtitle) }
                 }
             }
@@ -157,7 +158,11 @@ class CoachSessionOrchestrator(
      * Triggers an immediate live streaming tactical recommendation on demand.
      */
     fun requestLiveAdviceNow() {
-        val obs = _sessionState.value.latestObservation ?: return
+        val obs = _sessionState.value.latestObservation
+        if (obs == null) {
+            captureCoordinator.requestImmediateCapture()
+            return
+        }
         deepBrainEngine.streamLiveAdviceNow(
             observation = obs,
             contestedSummary = _sessionState.value.contestedSummary,

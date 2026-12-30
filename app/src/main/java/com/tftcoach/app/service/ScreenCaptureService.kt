@@ -25,6 +25,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.tftcoach.app.MainActivity
 import com.tftcoach.app.R
 import com.tftcoach.app.data.local.AppDatabase
 import com.tftcoach.app.domain.vision.CaptureEvent
@@ -49,6 +50,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -676,6 +679,7 @@ class ScreenCaptureService : LifecycleService() {
     private var pipeline: ScreenCapturePipeline? = null
     private var scoutTracker: SemiAutoScoutTracker? = null
     private var catalogInitJob: Job? = null
+    private var notificationSyncJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -814,9 +818,37 @@ class ScreenCaptureService : LifecycleService() {
             }
             createdPipeline.start()
         }
+        val notifJob = startNotificationSyncJob()
         synchronized(cleanupLock) {
             catalogInitJob = initJob
+            notificationSyncJob = notifJob
         }
+    }
+
+    private fun startNotificationSyncJob(): Job = lifecycleScope.launch(Dispatchers.Default) {
+        combine(
+            coordinator.isCoachingActive,
+            coordinator.isManualScoutingActive,
+            coordinator.latestObservation,
+            coordinator.contestedPoolSummary,
+            coordinator.latestSubtitle
+        ) { isCoaching, isScouting, obs, contested, subtitle ->
+            CaptureNotificationSnapshot(
+                isCoachingActive = isCoaching,
+                isScoutingActive = isScouting,
+                stage = obs?.stage,
+                gold = obs?.gold,
+                contestedOpponents = contested.totalContestedOpponents,
+                subtitle = subtitle
+            )
+        }
+            .distinctUntilChanged()
+            .collect { snapshot ->
+                runCatching {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager?.notify(NOTIFICATION_ID, buildForegroundNotification(snapshot))
+                }
+            }
     }
 
     private fun stopCaptureAndSelf() {
@@ -827,16 +859,19 @@ class ScreenCaptureService : LifecycleService() {
 
     private fun releaseCaptureResources(publishStopped: Boolean) {
         val initJobToCancel: Job?
+        val notifJobToCancel: Job?
         val pipelineToClose: ScreenCapturePipeline?
         val sourceToClose: MediaProjectionFrameSource?
         val engineToClose: VisionEngine?
 
         synchronized(cleanupLock) {
             initJobToCancel = catalogInitJob
+            notifJobToCancel = notificationSyncJob
             pipelineToClose = pipeline
             sourceToClose = frameSource
             engineToClose = visionEngine
             catalogInitJob = null
+            notificationSyncJob = null
             pipeline = null
             frameSource = null
             visionEngine = null
@@ -844,6 +879,7 @@ class ScreenCaptureService : LifecycleService() {
         }
 
         initJobToCancel?.cancel()
+        notifJobToCancel?.cancel()
         runCatching { pipelineToClose?.close() }
         runCatching { sourceToClose?.close() }
         runCatching { engineToClose?.close() }
@@ -891,27 +927,95 @@ class ScreenCaptureService : LifecycleService() {
         }
     }
 
-    private fun buildForegroundNotification(): Notification {
-        val stopIntent = createStopIntent(this)
-        val stopPendingIntent = PendingIntent.getService(
+    internal data class CaptureNotificationSnapshot(
+        val isCoachingActive: Boolean = true,
+        val isScoutingActive: Boolean = false,
+        val stage: String? = null,
+        val gold: Int? = null,
+        val contestedOpponents: Int = 0,
+        val subtitle: String = ""
+    )
+
+    private fun currentNotificationSnapshot(): CaptureNotificationSnapshot {
+        val obs = coordinator.latestObservation.value
+        return CaptureNotificationSnapshot(
+            isCoachingActive = coordinator.isCoachingActive.value,
+            isScoutingActive = coordinator.isManualScoutingActive.value,
+            stage = obs?.stage,
+            gold = obs?.gold,
+            contestedOpponents = coordinator.contestedPoolSummary.value.totalContestedOpponents,
+            subtitle = coordinator.latestSubtitle.value
+        )
+    }
+
+    @VisibleForTesting
+    internal fun buildForegroundNotification(
+        snapshot: CaptureNotificationSnapshot = currentNotificationSnapshot()
+    ): Notification {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
             this,
-            REQUEST_CODE_STOP,
-            stopIntent,
+            REQUEST_CODE_OPEN_APP,
+            openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val toggleLabel = if (snapshot.isCoachingActive) {
+            getString(R.string.notification_action_pause)
+        } else {
+            getString(R.string.notification_action_resume)
+        }
+        val toggleIcon = if (snapshot.isCoachingActive) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+
+        val statusPrefix = when {
+            !snapshot.isCoachingActive -> "TFT Coach • Tạm dừng"
+            snapshot.isScoutingActive -> "TFT Coach • Đang soi bài"
+            else -> "TFT Coach • Đang đọc"
+        }
+        val telemetryParts = buildList {
+            snapshot.stage?.takeIf { it.isNotBlank() }?.let { add(it) }
+            snapshot.gold?.let { add("${it}V") }
+            if (snapshot.contestedOpponents > 0) add("Tranh ${snapshot.contestedOpponents} nhà")
+        }
+        val contentTitle = if (telemetryParts.isEmpty()) {
+            statusPrefix
+        } else {
+            "$statusPrefix (${telemetryParts.joinToString(" • ")})"
+        }
+
+        val contentText = if (snapshot.subtitle.isNotBlank()) {
+            "🎙 ${snapshot.subtitle}"
+        } else {
+            getString(R.string.notification_capture_text)
+        }
+
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_coach_notification)
-            .setContentTitle(getString(R.string.notification_capture_title))
-            .setContentText(getString(R.string.notification_capture_text))
+            .setContentTitle(contentTitle)
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+            .setContentIntent(openAppPendingIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(
+                toggleIcon,
+                toggleLabel,
+                CoachActionReceiver.createToggleCoachPendingIntent(this)
+            )
+            .addAction(
+                R.drawable.ic_pip_ai,
+                getString(R.string.notification_action_ask_ai),
+                CoachActionReceiver.createAskAiPendingIntent(this)
+            )
+            .addAction(
                 0,
                 getString(R.string.notification_action_stop),
-                stopPendingIntent
+                CoachActionReceiver.createStopCoachPendingIntent(this)
             )
             .build()
     }
@@ -919,7 +1023,7 @@ class ScreenCaptureService : LifecycleService() {
     companion object {
         const val NOTIFICATION_CHANNEL_ID: String = "tft_coach_capture_channel"
         const val NOTIFICATION_ID: Int = 3001
-        private const val REQUEST_CODE_STOP: Int = 3002
+        private const val REQUEST_CODE_OPEN_APP: Int = 3003
 
         const val ACTION_START: String = "com.tftcoach.app.action.START_CAPTURE"
         const val ACTION_STOP: String = "com.tftcoach.app.action.STOP_CAPTURE"

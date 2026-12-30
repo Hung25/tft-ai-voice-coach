@@ -52,6 +52,9 @@ class ScreenCaptureCoordinator {
     private val _ownPlayerName = MutableStateFlow<String?>(null)
     val ownPlayerName: StateFlow<String?> = _ownPlayerName.asStateFlow()
 
+    private val _latestSubtitle = MutableStateFlow("")
+    val latestSubtitle: StateFlow<String> = _latestSubtitle.asStateFlow()
+
     private val _onDemandCaptureRequests = MutableSharedFlow<Unit>(
         replay = 0,
         extraBufferCapacity = 1,
@@ -67,7 +70,7 @@ class ScreenCaptureCoordinator {
     }
 
     /**
-     * Toggles manual "Đang soi bài" mode (triggered by hold gesture on Floating Overlay).
+     * Toggles manual "Đang soi bài" mode (triggered by PiP, Dashboard, or Floating Overlay).
      */
     fun setManualScoutingActive(active: Boolean) {
         _isManualScoutingActive.value = active
@@ -96,10 +99,15 @@ class ScreenCaptureCoordinator {
         _ownPlayerName.value = playerName?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    fun publishSubtitle(subtitle: String) {
+        _latestSubtitle.value = subtitle.trim()
+    }
+
     fun resetMatchSession() {
         _latestObservation.value = null
         _contestedPoolSummary.value = ContestedPoolSummary()
         _isManualScoutingActive.value = false
+        _latestSubtitle.value = ""
     }
 
     internal fun publishState(state: ScreenCaptureState) {
