@@ -25,11 +25,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
@@ -114,7 +111,7 @@ data class MainScreenCallbacks(
     val onRequestNotificationPermission: () -> Unit,
     val onStartCoachAndOverlay: () -> Unit,
     val onStopCoachAndOverlay: () -> Unit,
-    val onEnterPipMode: () -> Unit,
+    val onShowOverlayBubble: () -> Unit,
     val onToggleCoachingActive: () -> Unit,
     val onToggleManualScouting: () -> Unit,
     val onRequestLiveAdvice: () -> Unit,
@@ -142,7 +139,6 @@ fun MainScreen(
     uiState: MainUiState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
-    isPipSupported: Boolean,
     callbacks: MainScreenCallbacks
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.COACH) }
@@ -182,7 +178,6 @@ fun MainScreen(
                     uiState = uiState,
                     hasOverlayPermission = hasOverlayPermission,
                     hasNotificationPermission = hasNotificationPermission,
-                    isPipSupported = isPipSupported,
                     callbacks = callbacks,
                     onNavigateToSettings = { selectedTab = MainTab.SETTINGS },
                     onOpenFinishMatchDialog = { matchId, compName ->
@@ -222,13 +217,11 @@ private fun CoachDashboardTab(
     uiState: MainUiState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
-    isPipSupported: Boolean,
     callbacks: MainScreenCallbacks,
     onNavigateToSettings: () -> Unit,
     onOpenFinishMatchDialog: (String, String) -> Unit
 ) {
     val isCaptureRunning = uiState.captureState is ScreenCaptureState.Running
-    var showOptionalOverlayHelp by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -403,7 +396,7 @@ private fun CoachDashboardTab(
             }
         }
 
-        // Permissions & Launch Coach Card (PiP-first + Voice/Notification Mode)
+        // Permissions & Launch Coach Card (Floating Overlay Bubble)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
@@ -415,68 +408,64 @@ private fun CoachDashboardTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Điều khiển HLV & Cửa sổ nổi PiP",
+                        text = "Điều khiển HLV & Bong bóng nổi",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
 
-                    // Zero-Overlay PiP + Notification Ready Banner
-                    Surface(
-                        color = HextechSurfaceElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasOverlayPermission) EmeraldSuccess.copy(alpha = 0.5f) else ArcaneCyan.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hasOverlayPermission) {
-                                    Icons.Rounded.CheckCircle
-                                } else {
-                                    Icons.Rounded.PictureInPictureAlt
-                                },
-                                contentDescription = null,
-                                tint = if (hasOverlayPermission) EmeraldSuccess else ArcaneCyan,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = when {
-                                        hasOverlayPermission -> "Bong bóng nổi (Overlay) + PiP sẵn sàng"
-                                        isPipSupported -> "Chế độ nổi PiP + Thanh thông báo sẵn sàng"
-                                        else -> "Chế độ Chỉ Giọng Nói + Thanh thông báo sẵn sàng"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (hasOverlayPermission) EmeraldSuccess else ArcaneCyan,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = when {
-                                        hasOverlayPermission -> "Chạm bong bóng để mở nút Hỏi AI / Soi bài / Tạm dừng; phụ đề tự ẩn sau vài giây."
-                                        isPipSupported -> "Không cần cấp quyền Overlay! Bấm \"Bắt đầu Coach\" rồi mở TFT Mobile — app tự thu nhỏ thành thẻ nổi ở góc màn hình."
-                                        else -> "Không cần cấp quyền Overlay! Lệnh đọc trực tiếp qua loa/tai nghe và điều khiển nhanh trên thanh thông báo."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
+                    if (!hasOverlayPermission || !hasNotificationPermission) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!hasOverlayPermission) {
+                                Surface(
+                                    color = HextechSurfaceElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AmberScout.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Cấp quyền Bong bóng nổi (Hiển thị trên ứng dụng khác)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = AmberScout,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Trên Android 13–16: bấm (1) trước → mở (2) → chọn ⋮ góc phải trên → \"Cho phép cài đặt bị hạn chế\" → quay lại bật. Nếu cài qua ADB, chạy: adb shell appops set com.tftcoach.app SYSTEM_ALERT_WINDOW allow",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                        OutlinedButton(
+                                            onClick = callbacks.onRequestOverlayPermission,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("1. Mở quyền Bong bóng nổi (Overlay)")
+                                        }
+                                        OutlinedButton(
+                                            onClick = callbacks.onOpenAppInfoSettings,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = ArcaneCyan)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("2. Mở Thông tin ứng dụng")
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
-
-                    if (!hasNotificationPermission) {
-                        OutlinedButton(
-                            onClick = callbacks.onRequestNotificationPermission,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Bật thông báo nhanh (hiện phụ đề & nút điều khiển)")
+                            if (!hasNotificationPermission) {
+                                OutlinedButton(
+                                    onClick = callbacks.onRequestNotificationPermission,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Cấp quyền thông báo nền (Android 13+)")
+                                }
+                            }
                         }
                     }
 
@@ -525,18 +514,14 @@ private fun CoachDashboardTab(
                     }
 
                     if (isCaptureRunning) {
-                        if (isPipSupported) {
-                            Button(
-                                onClick = callbacks.onEnterPipMode,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ArcaneCyan,
-                                    contentColor = Color(0xFF042233)
-                                )
+                        if (hasOverlayPermission) {
+                            OutlinedButton(
+                                onClick = callbacks.onShowOverlayBubble,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = ArcaneCyan, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Thu nhỏ nổi (PiP) để vào TFT Mobile", fontWeight = FontWeight.Bold)
+                                Text("Hiện lại bong bóng nổi")
                             }
                         }
 
@@ -611,57 +596,6 @@ private fun CoachDashboardTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (uiState.settings.hasActiveProviderKey) TextSecondary else AmberScout
                     )
-
-                    // Optional collapsible Overlay setup (never required thanks to PiP + Notification Controls)
-                    if (!hasOverlayPermission) {
-                        HorizontalDivider(color = HextechSurfaceElevated)
-                        TextButton(
-                            onClick = { showOptionalOverlayHelp = !showOptionalOverlayHelp },
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "Tùy chọn nâng cao: Dùng thêm Bong bóng nổi (Overlay)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (showOptionalOverlayHelp) {
-                                    Icons.Rounded.ExpandLess
-                                } else {
-                                    Icons.Rounded.ExpandMore
-                                },
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (showOptionalOverlayHelp) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Chỉ cần dùng nếu bạn muốn bong bóng kéo thả thay cho PiP. Trên Android 13–16 cài APK ngoài, hãy bấm (1) trước rồi vào (2) → biểu tượng ⋮ góc phải trên → \"Cho phép cài đặt bị hạn chế\" (hoặc cài qua ADB).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                                OutlinedButton(
-                                    onClick = callbacks.onRequestOverlayPermission,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("1. Mở quyền Bong bóng nổi (Overlay)")
-                                }
-                                OutlinedButton(
-                                    onClick = callbacks.onOpenAppInfoSettings,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = ArcaneCyan)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("2. Mở Thông tin ứng dụng (Cho phép cài đặt hạn chế)")
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -826,12 +760,12 @@ private fun CoachDashboardTab(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Cách dùng nhanh trong trận TFT Mobile",
+                        text = "Thao tác trên Bong bóng nổi trong game",
                         style = MaterialTheme.typography.labelLarge,
                         color = HextechGold
                     )
                     Text(
-                        text = "• Bong bóng nổi: Chạm để mở thanh nút nhanh (AI / Soi / Tạm dừng / Ẩn), tự thu gọn sau 4s; giữ tay để soi bài; kéo để di chuyển.\n• Phụ đề trên bong bóng: Tự biến mất sau ~3.5s khi đọc xong (hoặc chạm vào chữ để tắt ngay), không che màn hình game.\n• Thẻ PiP: Chạm vào thẻ để dùng 3 nút Tạm dừng / Soi bài / Hỏi AI, hoặc kéo sang cạnh màn hình để giấu tạm.",
+                        text = "• Chạm nhẹ bong bóng: Mở thanh nút nhanh (AI / Soi / Tạm dừng / Ẩn) — tự thu gọn sau 4 giây.\n• Giữ tay vào bong bóng: Bật chế độ Soi bài bán tự động — thả tay để AI phân tích đón đầu.\n• Phụ đề nổi: Tự biến mất sau ~3.5 giây khi đọc xong (hoặc chạm vào chữ để tắt ngay), không che màn hình game.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
