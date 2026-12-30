@@ -20,21 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -89,6 +74,7 @@ import com.tftcoach.app.service.TtsState
 import com.tftcoach.app.ui.MainUiState
 import com.tftcoach.app.ui.theme.AmberScout
 import com.tftcoach.app.ui.theme.ArcaneCyan
+import com.tftcoach.app.ui.theme.CoachIcons
 import com.tftcoach.app.ui.theme.CrimsonAlert
 import com.tftcoach.app.ui.theme.EmeraldSuccess
 import com.tftcoach.app.ui.theme.HextechGold
@@ -100,9 +86,9 @@ import java.util.Date
 import java.util.Locale
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
-    COACH("HLV Live", Icons.Rounded.GraphicEq),
-    SETTINGS("Cài đặt", Icons.Rounded.Settings),
-    HISTORY("Lịch sử & Học", Icons.Rounded.History)
+    COACH("HLV Live", CoachIcons.GraphicEq),
+    SETTINGS("Cài đặt", CoachIcons.Settings),
+    HISTORY("Lịch sử & Học", CoachIcons.History)
 }
 
 data class MainScreenCallbacks(
@@ -258,7 +244,7 @@ private fun CoachDashboardTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Security,
+                            imageVector = CoachIcons.Security,
                             contentDescription = null,
                             tint = EmeraldSuccess,
                             modifier = Modifier.size(15.dp)
@@ -307,9 +293,9 @@ private fun CoachDashboardTab(
                             ) {
                                 Icon(
                                     imageVector = if (uiState.settings.hasActiveProviderKey) {
-                                        Icons.Rounded.CheckCircle
+                                        CoachIcons.CheckCircle
                                     } else {
-                                        Icons.Rounded.WarningAmber
+                                        CoachIcons.WarningAmber
                                     },
                                     contentDescription = null,
                                     tint = if (uiState.settings.hasActiveProviderKey) EmeraldSuccess else AmberScout,
@@ -352,9 +338,9 @@ private fun CoachDashboardTab(
                             ) {
                                 Icon(
                                     imageVector = if (uiState.metaComps.isNotEmpty()) {
-                                        Icons.Rounded.CheckCircle
+                                        CoachIcons.CheckCircle
                                     } else {
-                                        Icons.Rounded.WarningAmber
+                                        CoachIcons.WarningAmber
                                     },
                                     contentDescription = null,
                                     tint = if (uiState.metaComps.isNotEmpty()) EmeraldSuccess else AmberScout,
@@ -441,7 +427,7 @@ private fun CoachDashboardTab(
                                             onClick = callbacks.onRequestOverlayPermission,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
+                                            Icon(CoachIcons.WarningAmber, contentDescription = null, tint = AmberScout)
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text("1. Mở quyền Bong bóng nổi (Overlay)")
                                         }
@@ -449,7 +435,7 @@ private fun CoachDashboardTab(
                                             onClick = callbacks.onOpenAppInfoSettings,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = ArcaneCyan)
+                                            Icon(CoachIcons.Settings, contentDescription = null, tint = ArcaneCyan)
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text("2. Mở Thông tin ứng dụng")
                                         }
@@ -461,7 +447,7 @@ private fun CoachDashboardTab(
                                     onClick = callbacks.onRequestNotificationPermission,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberScout)
+                                    Icon(CoachIcons.WarningAmber, contentDescription = null, tint = AmberScout)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Cấp quyền thông báo nền (Android 13+)")
                                 }
@@ -479,7 +465,7 @@ private fun CoachDashboardTab(
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = HextechGold)
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                Icon(CoachIcons.PlayArrow, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Bắt đầu Coach", fontWeight = FontWeight.Bold)
                             }
@@ -489,14 +475,14 @@ private fun CoachDashboardTab(
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert)
                             ) {
-                                Icon(Icons.Rounded.Stop, contentDescription = null)
+                                Icon(CoachIcons.Stop, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Dừng Coach", fontWeight = FontWeight.Bold)
                             }
                         }
 
                         OutlinedButton(onClick = callbacks.onTestVoice) {
-                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(CoachIcons.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Thử loa")
                         }
@@ -507,7 +493,7 @@ private fun CoachDashboardTab(
                             onClick = callbacks.onRequestLiveAdvice,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = HextechGold, modifier = Modifier.size(18.dp))
+                            Icon(CoachIcons.AutoAwesome, contentDescription = null, tint = HextechGold, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Thử hỏi AI Coach ngay (${uiState.settings.activeModel})")
                         }
@@ -519,7 +505,7 @@ private fun CoachDashboardTab(
                                 onClick = callbacks.onShowOverlayBubble,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = ArcaneCyan, modifier = Modifier.size(18.dp))
+                                Icon(CoachIcons.GraphicEq, contentDescription = null, tint = ArcaneCyan, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Hiện lại bong bóng nổi")
                             }
@@ -551,7 +537,7 @@ private fun CoachDashboardTab(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Visibility,
+                                    imageVector = CoachIcons.Visibility,
                                     contentDescription = null,
                                     tint = if (uiState.isManualScoutingActive) AmberScout else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp)
@@ -569,7 +555,7 @@ private fun CoachDashboardTab(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(CoachIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Hỏi AI",
@@ -843,7 +829,7 @@ private fun SettingsTab(
                     val hasCurrentKey = settings.hasActiveProviderKey
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = if (hasCurrentKey) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                            imageVector = if (hasCurrentKey) CoachIcons.CheckCircle else CoachIcons.WarningAmber,
                             contentDescription = null,
                             tint = if (hasCurrentKey) EmeraldSuccess else AmberScout,
                             modifier = Modifier.size(16.dp)
@@ -890,7 +876,7 @@ private fun SettingsTab(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Đang dò model...")
                             } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(CoachIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Lưu & Dò model", fontWeight = FontWeight.Bold)
                             }
@@ -925,7 +911,7 @@ private fun SettingsTab(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
+                                        imageVector = CoachIcons.CheckCircle,
                                         contentDescription = null,
                                         tint = EmeraldSuccess,
                                         modifier = Modifier.size(16.dp)
@@ -1004,7 +990,7 @@ private fun SettingsTab(
                                 enabled = !uiState.isDiscoveringModel,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(CoachIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Dò lại model")
                             }
@@ -1166,7 +1152,7 @@ private fun SettingsTab(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Đang đồng bộ Meta...")
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                            Icon(CoachIcons.Refresh, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Đồng bộ dữ liệu Meta ngay")
                         }
@@ -1216,7 +1202,7 @@ private fun HistoryAndLessonsTab(
         if (!showLessonsSection) {
             if (uiState.matchesWithSnapshots.isEmpty()) {
                 EmptyStateCard(
-                    icon = Icons.Rounded.History,
+                    icon = CoachIcons.History,
                     title = "Chưa có lịch sử trận đấu",
                     subtitle = "Khi bật Coach chơi TFT, hệ thống sẽ tự ghi nhận diễn biến từng vòng (round_snapshots) để phân tích tự học sau trận."
                 )
@@ -1241,7 +1227,7 @@ private fun HistoryAndLessonsTab(
         } else {
             if (uiState.aiLessons.isEmpty()) {
                 EmptyStateCard(
-                    icon = Icons.Rounded.Psychology,
+                    icon = CoachIcons.Psychology,
                     title = "Chưa có bài học tự rút ra",
                     subtitle = "Khi kết thúc Top 5–8 và phân tích trận thua, AI sẽ lưu 1–2 quy tắc cốt lõi vào Room DB để nhắc bạn ở các trận sau."
                 )
@@ -1324,7 +1310,7 @@ private fun MatchHistoryCard(
                     }
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa trận", tint = TextSecondary)
+                    Icon(CoachIcons.DeleteOutline, contentDescription = "Xóa trận", tint = TextSecondary)
                 }
             }
 
@@ -1343,7 +1329,7 @@ private fun MatchHistoryCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Đang rút bài học...")
                         } else {
-                            Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(CoachIcons.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Phân tích tự học")
                         }
@@ -1354,7 +1340,7 @@ private fun MatchHistoryCard(
                         label = { Text("Đã rút bài học") },
                         leadingIcon = {
                             Icon(
-                                Icons.Rounded.CheckCircle,
+                                CoachIcons.CheckCircle,
                                 contentDescription = null,
                                 tint = EmeraldSuccess,
                                 modifier = Modifier.size(16.dp)
@@ -1406,7 +1392,7 @@ private fun AiLessonCard(
                     )
                     IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            Icons.Rounded.DeleteOutline,
+                            CoachIcons.DeleteOutline,
                             contentDescription = "Xóa bài học",
                             tint = TextSecondary,
                             modifier = Modifier.size(18.dp)

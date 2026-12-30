@@ -20,13 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tftcoach.app.ui.theme.AmberScout
 import com.tftcoach.app.ui.theme.ArcaneCyan
+import com.tftcoach.app.ui.theme.CoachIcons
 import com.tftcoach.app.ui.theme.CrimsonAlert
 import com.tftcoach.app.ui.theme.EmeraldSuccess
 import com.tftcoach.app.ui.theme.GlassBorderLight
@@ -219,9 +213,9 @@ fun FloatingCoachBubble(
         ) {
             Icon(
                 imageVector = when {
-                    scoutingActive -> Icons.Rounded.RemoveRedEye
-                    state.isCoachingActive -> Icons.Rounded.GraphicEq
-                    else -> Icons.Rounded.Pause
+                    scoutingActive -> CoachIcons.Visibility
+                    state.isCoachingActive -> CoachIcons.GraphicEq
+                    else -> CoachIcons.Pause
                 },
                 contentDescription = "TFT AI Voice Coach",
                 tint = accentColor,
@@ -266,7 +260,7 @@ fun FloatingCoachBubble(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 QuickOrbChip(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = CoachIcons.AutoAwesome,
                     label = "AI",
                     tint = HextechGold,
                     onClick = {
@@ -275,7 +269,7 @@ fun FloatingCoachBubble(
                     }
                 )
                 QuickOrbChip(
-                    icon = Icons.Rounded.RemoveRedEye,
+                    icon = CoachIcons.Visibility,
                     label = if (state.isScoutingMode) "Xong" else "Soi",
                     tint = if (state.isScoutingMode) AmberScout else ArcaneCyan,
                     onClick = {
@@ -284,7 +278,7 @@ fun FloatingCoachBubble(
                     }
                 )
                 QuickOrbChip(
-                    icon = if (state.isCoachingActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    icon = if (state.isCoachingActive) CoachIcons.Pause else CoachIcons.PlayArrow,
                     label = if (state.isCoachingActive) "Tạm" else "Bật",
                     tint = if (state.isCoachingActive) TextPrimary else EmeraldSuccess,
                     onClick = {
@@ -303,7 +297,7 @@ fun FloatingCoachBubble(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = CoachIcons.Close,
                         contentDescription = "Ẩn bong bóng",
                         tint = TextSecondary,
                         modifier = Modifier.size(15.dp)
