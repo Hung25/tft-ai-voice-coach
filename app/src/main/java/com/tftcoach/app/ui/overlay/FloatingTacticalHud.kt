@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,7 @@ private enum class HudTab(val label: String) {
 /**
  * Complete Read-Only state rendered inside the expanded Liquid Glass Tactical HUD panel.
  */
+@Immutable
 data class TacticalHudState(
     val isCoachingActive: Boolean = true,
     val isScoutingMode: Boolean = false,
@@ -116,19 +118,13 @@ fun FloatingTacticalHudPanel(
     val latestOnDrag by rememberUpdatedState(onDragDelta)
     var selectedTab by remember { mutableStateOf(HudTab.STRATEGY) }
 
-    val panelBg = Color(0xEB0B1322)
-    val cardBg = Color(0xCC132036)
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(HextechGold.copy(alpha = 0.7f), GlassBorderLight, ArcaneCyan.copy(alpha = 0.55f))
-    )
-
     Column(
         modifier = modifier
             .width(state.hudSize.panelWidthDp.dp)
             .heightIn(max = state.hudSize.panelMaxHeightDp.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(panelBg)
-            .border(width = 1.2.dp, brush = rimBrush, shape = RoundedCornerShape(16.dp))
+            .clip(HUD_PANEL_SHAPE)
+            .background(HUD_PANEL_BG)
+            .border(width = 1.2.dp, brush = HUD_PANEL_RIM_BRUSH, shape = HUD_PANEL_SHAPE)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
@@ -207,12 +203,12 @@ fun FloatingTacticalHudPanel(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (active) ArcaneCyan.copy(alpha = 0.22f) else Color(0x22FFFFFF))
+                        .clip(HUD_TAB_SHAPE)
+                        .background(if (active) HUD_TAB_ACTIVE_BG else HUD_TAB_INACTIVE_BG)
                         .border(
                             width = 1.dp,
                             color = if (active) ArcaneCyan else GlassBorderSubtle,
-                            shape = RoundedCornerShape(9.dp)
+                            shape = HUD_TAB_SHAPE
                         )
                         .clickable { selectedTab = tab }
                         .padding(vertical = 5.dp, horizontal = 4.dp),
@@ -230,14 +226,13 @@ fun FloatingTacticalHudPanel(
             }
         }
 
-        HorizontalDivider(color = Color(0x22FFFFFF), thickness = 1.dp)
+        HorizontalDivider(color = HUD_DIVIDER_COLOR, thickness = 1.dp)
 
         // Tab Body
         Box(modifier = Modifier.weight(1f, fill = false)) {
             when (selectedTab) {
                 HudTab.STRATEGY -> HudStrategyTab(
                     state = state,
-                    cardBg = cardBg,
                     onSelectQueueMode = onSelectQueueMode,
                     onSelectPlaystyle = onSelectPlaystyle,
                     onAskAiNow = onAskAiNow,
@@ -246,12 +241,10 @@ fun FloatingTacticalHudPanel(
                 )
                 HudTab.COMPS -> HudCompsTab(
                     state = state,
-                    cardBg = cardBg,
                     onSelectTargetComp = onSelectTargetComp
                 )
                 HudTab.SCOUT -> HudScoutAndLessonsTab(
                     state = state,
-                    cardBg = cardBg,
                     onToggleScouting = onToggleScouting
                 )
             }
@@ -262,7 +255,6 @@ fun FloatingTacticalHudPanel(
 @Composable
 private fun HudStrategyTab(
     state: TacticalHudState,
-    cardBg: Color,
     onSelectQueueMode: (MatchQueueMode) -> Unit,
     onSelectPlaystyle: (PlaystyleGoal) -> Unit,
     onAskAiNow: () -> Unit,
@@ -275,7 +267,7 @@ private fun HudStrategyTab(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Primary Quantitative Action Card
-        item {
+        item(key = "hud_primary_action") {
             val actionColor = when (plan?.recommendedAction) {
                 TacticalActionType.PIVOT_COMP, TacticalActionType.ROLL_STABILIZE -> CrimsonAlert
                 TacticalActionType.SLAM_ITEMS -> AmberScout
@@ -286,9 +278,9 @@ private fun HudStrategyTab(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .border(1.dp, actionColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .clip(HUD_CARD_SHAPE)
+                    .background(HUD_CARD_BG)
+                    .border(1.dp, actionColor.copy(alpha = 0.55f), HUD_CARD_SHAPE)
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -334,12 +326,12 @@ private fun HudStrategyTab(
 
         // 3-Round Simulation + Carry Pool Odds Strip
         if (plan != null) {
-            item {
+            item(key = "hud_sim_strip") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(cardBg)
+                        .clip(HUD_CARD_SHAPE)
+                        .background(HUD_CARD_BG)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
@@ -367,7 +359,7 @@ private fun HudStrategyTab(
         }
 
         // Quick Queue Mode & Playstyle Switches (Normal/Ranked + Safe 2* / Reroll 3* / Flex)
-        item {
+        item(key = "hud_mode_switches") {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -403,7 +395,7 @@ private fun HudStrategyTab(
         }
 
         // Quick Coach Controls + Latest Spoken Call
-        item {
+        item(key = "hud_quick_controls") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -430,7 +422,7 @@ private fun HudStrategyTab(
         }
 
         if (state.latestAdvice.isNotBlank()) {
-            item {
+            item(key = "hud_latest_advice") {
                 Text(
                     text = "🎙 ${state.latestAdvice}",
                     color = TextPrimary,
@@ -440,8 +432,8 @@ private fun HudStrategyTab(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x331E3A5F))
+                        .clip(HUD_SMALL_CARD_SHAPE)
+                        .background(HUD_ADVICE_BG)
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 )
             }
@@ -452,23 +444,41 @@ private fun HudStrategyTab(
 @Composable
 private fun HudCompsTab(
     state: TacticalHudState,
-    cardBg: Color,
     onSelectTargetComp: (MetaCompEntity?) -> Unit
 ) {
     val ranked: List<CompViabilityScore> = state.tacticalPlan?.rankedComps.orEmpty()
     val pivot = state.tacticalPlan?.suggestedPivot
+    val selectedCompId = state.selectedTargetComp?.compId
+    val displayList = remember(ranked, state.availableMetaComps, selectedCompId) {
+        if (ranked.isNotEmpty()) {
+            ranked.take(8)
+        } else {
+            state.availableMetaComps.take(8).map { comp ->
+                CompViabilityScore(
+                    comp = comp,
+                    totalScore = 70,
+                    contestedOpponents = 0,
+                    contestedCopies = 0,
+                    shopMatches = 0,
+                    itemSynergyMatches = 0,
+                    isCurrentTarget = selectedCompId == comp.compId,
+                    statusTagVi = "Meta ${comp.tier.name}"
+                )
+            }
+        }
+    }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (pivot != null) {
-            item {
+            item(key = "hud_pivot_banner") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(EmeraldSuccess.copy(alpha = 0.16f))
-                        .border(1.dp, EmeraldSuccess.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .clip(HUD_CARD_SHAPE)
+                        .background(HUD_PIVOT_BG)
+                        .border(1.dp, HUD_PIVOT_BORDER, HUD_CARD_SHAPE)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -499,8 +509,8 @@ private fun HudCompsTab(
             }
         }
 
-        if (ranked.isEmpty() && state.availableMetaComps.isEmpty()) {
-            item {
+        if (displayList.isEmpty()) {
+            item(key = "hud_comps_empty") {
                 Text(
                     text = "Chưa có đội hình Meta. Mở màn hình chính bấm Đồng bộ để tải bảng xếp hạng Meta.",
                     color = TextSecondary,
@@ -509,36 +519,19 @@ private fun HudCompsTab(
                 )
             }
         } else {
-            val displayList = if (ranked.isNotEmpty()) {
-                ranked.take(8)
-            } else {
-                state.availableMetaComps.take(8).map { comp ->
-                    CompViabilityScore(
-                        comp = comp,
-                        totalScore = 70,
-                        contestedOpponents = 0,
-                        contestedCopies = 0,
-                        shopMatches = 0,
-                        itemSynergyMatches = 0,
-                        isCurrentTarget = state.selectedTargetComp?.compId == comp.compId,
-                        statusTagVi = "Meta ${comp.tier.name}"
-                    )
-                }
-            }
-
             items(displayList, key = { it.comp.compId }) { item ->
-                val isSelected = state.selectedTargetComp?.compId == item.comp.compId
+                val isSelected = selectedCompId == item.comp.compId
                 val borderColor = when {
                     isSelected -> HextechGold
-                    item.contestedOpponents >= 2 -> CrimsonAlert.copy(alpha = 0.55f)
+                    item.contestedOpponents >= 2 -> HUD_CONTESTED_BORDER
                     else -> GlassBorderSubtle
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(cardBg)
-                        .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                        .clip(HUD_CARD_SHAPE)
+                        .background(HUD_CARD_BG)
+                        .border(1.dp, borderColor, HUD_CARD_SHAPE)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -552,7 +545,9 @@ private fun HudCompsTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val avgStr = String.format(Locale.US, "%.2f", item.comp.avgPlacement)
+                        val avgStr = remember(item.comp.avgPlacement) {
+                            String.format(Locale.US, "%.2f", item.comp.avgPlacement)
+                        }
                         Text(
                             text = "Điểm ${item.totalScore} • Lv${item.comp.rollLevel} • Avg $avgStr • ${item.statusTagVi}",
                             color = if (item.contestedOpponents >= 2) CrimsonAlert else TextSecondary,
@@ -576,20 +571,25 @@ private fun HudCompsTab(
 @Composable
 private fun HudScoutAndLessonsTab(
     state: TacticalHudState,
-    cardBg: Color,
     onToggleScouting: () -> Unit
 ) {
     val summary = state.contestedSummary
+    val scoutedList = remember(summary.scoutedBoards) {
+        summary.scoutedBoards.values.take(5).toList()
+    }
+    val topLessons = remember(state.activeLessons) {
+        state.activeLessons.take(4)
+    }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item {
+        item(key = "hud_scout_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
+                    .clip(HUD_CARD_SHAPE)
+                    .background(HUD_CARD_BG)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -615,8 +615,8 @@ private fun HudScoutAndLessonsTab(
             }
         }
 
-        if (summary.scoutedBoards.isEmpty()) {
-            item {
+        if (scoutedList.isEmpty()) {
+            item(key = "hud_scout_empty") {
                 Text(
                     text = "Chưa soi nhà nào. Bấm 'Bật soi' (hoặc giữ bong bóng) rồi lướt nhanh qua bàn đối thủ khi giao tranh.",
                     color = TextSecondary,
@@ -626,14 +626,14 @@ private fun HudScoutAndLessonsTab(
                 )
             }
         } else {
-            items(summary.scoutedBoards.values.take(5).toList(), key = { it.normalizedOpponentKey }) { opp ->
+            items(scoutedList, key = { it.normalizedOpponentKey }) { opp ->
                 val traits = opp.detectedTraits.take(3).joinToString(", ").ifBlank { "Đang đọc tộc/hệ" }
                 val units = opp.detectedChampions.take(4).joinToString(", ") { "${it.name} ${it.safeStarLevel}★" }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(cardBg)
+                        .clip(HUD_SMALL_CARD_SHAPE)
+                        .background(HUD_CARD_BG)
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -658,7 +658,7 @@ private fun HudScoutAndLessonsTab(
         }
 
         // Active Learned Lessons guarding this match
-        item {
+        item(key = "hud_lessons_header") {
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "Bài học AI đang áp dụng (${state.activeLessons.size})",
@@ -668,8 +668,8 @@ private fun HudScoutAndLessonsTab(
             )
         }
 
-        if (state.activeLessons.isEmpty()) {
-            item {
+        if (topLessons.isEmpty()) {
+            item(key = "hud_lessons_empty") {
                 Text(
                     text = "Chơi vài trận Đấu Thường rồi nhập Top sau trận để AI tự rút kinh nghiệm và tăng tỉ lệ thắng khi vào Rank.",
                     color = TextSecondary,
@@ -678,12 +678,12 @@ private fun HudScoutAndLessonsTab(
                 )
             }
         } else {
-            items(state.activeLessons.take(4), key = { it.lessonId }) { lesson ->
+            items(topLessons, key = { it.lessonId }) { lesson ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x2838BDF8))
+                        .clip(HUD_SMALL_CARD_SHAPE)
+                        .background(HUD_LESSON_BG)
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
                     Row(
@@ -728,9 +728,9 @@ private fun SimMiniMetric(label: String, value: String, color: Color) {
 private fun HudTinyPill(text: String, tint: Color) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(HUD_PILL_SHAPE)
             .background(tint.copy(alpha = 0.16f))
-            .border(0.8.dp, tint.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+            .border(0.8.dp, tint.copy(alpha = 0.5f), HUD_PILL_SHAPE)
             .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
         Text(
@@ -751,9 +751,9 @@ private fun HudTinyButton(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(HUD_BUTTON_SHAPE)
             .background(tint.copy(alpha = 0.18f))
-            .border(0.8.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+            .border(0.8.dp, tint.copy(alpha = 0.55f), HUD_BUTTON_SHAPE)
             .clickable(onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
@@ -778,12 +778,12 @@ private fun HudToggleChip(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) accent.copy(alpha = 0.22f) else Color(0x1EFFFFFF))
+            .clip(HUD_SMALL_CARD_SHAPE)
+            .background(if (selected) accent.copy(alpha = 0.22f) else HUD_CHIP_INACTIVE_BG)
             .border(
                 width = 1.dp,
                 color = if (selected) accent else GlassBorderSubtle,
-                shape = RoundedCornerShape(8.dp)
+                shape = HUD_SMALL_CARD_SHAPE
             )
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 4.dp),
@@ -809,9 +809,9 @@ private fun HudActionPill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(HUD_SMALL_CARD_SHAPE)
             .background(tint.copy(alpha = 0.16f))
-            .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .border(1.dp, tint.copy(alpha = 0.45f), HUD_SMALL_CARD_SHAPE)
             .clickable(onClick = onClick)
             .padding(vertical = 5.dp, horizontal = 6.dp),
         horizontalArrangement = Arrangement.Center,
@@ -834,3 +834,24 @@ private fun HudActionPill(
         )
     }
 }
+
+private val HUD_PANEL_BG = Color(0xEB0B1322)
+private val HUD_CARD_BG = Color(0xCC132036)
+private val HUD_TAB_ACTIVE_BG = ArcaneCyan.copy(alpha = 0.22f)
+private val HUD_TAB_INACTIVE_BG = Color(0x22FFFFFF)
+private val HUD_CHIP_INACTIVE_BG = Color(0x1EFFFFFF)
+private val HUD_DIVIDER_COLOR = Color(0x22FFFFFF)
+private val HUD_ADVICE_BG = Color(0x331E3A5F)
+private val HUD_LESSON_BG = Color(0x2838BDF8)
+private val HUD_PIVOT_BG = EmeraldSuccess.copy(alpha = 0.16f)
+private val HUD_PIVOT_BORDER = EmeraldSuccess.copy(alpha = 0.65f)
+private val HUD_CONTESTED_BORDER = CrimsonAlert.copy(alpha = 0.55f)
+private val HUD_PANEL_RIM_BRUSH = Brush.linearGradient(
+    colors = listOf(HextechGold.copy(alpha = 0.7f), GlassBorderLight, ArcaneCyan.copy(alpha = 0.55f))
+)
+private val HUD_PANEL_SHAPE = RoundedCornerShape(16.dp)
+private val HUD_TAB_SHAPE = RoundedCornerShape(9.dp)
+private val HUD_CARD_SHAPE = RoundedCornerShape(10.dp)
+private val HUD_SMALL_CARD_SHAPE = RoundedCornerShape(8.dp)
+private val HUD_PILL_SHAPE = RoundedCornerShape(6.dp)
+private val HUD_BUTTON_SHAPE = RoundedCornerShape(7.dp)

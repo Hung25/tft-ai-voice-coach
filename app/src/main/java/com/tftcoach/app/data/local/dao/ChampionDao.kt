@@ -30,6 +30,9 @@ interface ChampionDao {
     @Query("SELECT COUNT(*) FROM champions")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM champions")
+    fun observeCount(): Flow<Int>
+
     @Upsert
     suspend fun upsertAll(champions: List<ChampionEntity>)
 

@@ -616,12 +616,26 @@ internal class ScreenCapturePipeline(
 
     private fun updateRunningState(lastFrameTimestampMillis: Long) {
         if (closed.get()) return
+        val coaching = coordinator.isCoachingActive.value
+        val scouting = coordinator.isManualScoutingActive.value || lastKnownPhase == GamePhase.COMBAT
+        val width = frameSource.captureWidth
+        val height = frameSource.captureHeight
+        val current = coordinator.captureState.value
+        if (current is ScreenCaptureState.Running &&
+            current.isCoachingActive == coaching &&
+            current.isScoutingMode == scouting &&
+            current.captureWidth == width &&
+            current.captureHeight == height
+        ) {
+            // Avoid triggering redundant full-UI Compose recompositions on every 1.5s tick
+            return
+        }
         coordinator.publishState(
             ScreenCaptureState.Running(
-                isCoachingActive = coordinator.isCoachingActive.value,
-                isScoutingMode = coordinator.isManualScoutingActive.value || lastKnownPhase == GamePhase.COMBAT,
-                captureWidth = frameSource.captureWidth,
-                captureHeight = frameSource.captureHeight,
+                isCoachingActive = coaching,
+                isScoutingMode = scouting,
+                captureWidth = width,
+                captureHeight = height,
                 lastFrameTimestampMillis = lastFrameTimestampMillis
             )
         )
@@ -704,6 +718,7 @@ class ScreenCaptureService : LifecycleService() {
             ACTION_RESET_MATCH -> {
                 coordinator.resetMatchSession()
                 scoutTracker?.resetForNewMatch(preserveOwnName = true)
+                visionEngine?.resetFrameCache()
             }
         }
 
@@ -826,6 +841,7 @@ class ScreenCaptureService : LifecycleService() {
     }
 
     private fun startNotificationSyncJob(): Job = lifecycleScope.launch(Dispatchers.Default) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return@launch
         combine(
             coordinator.isCoachingActive,
             coordinator.isManualScoutingActive,
@@ -845,8 +861,7 @@ class ScreenCaptureService : LifecycleService() {
             .distinctUntilChanged()
             .collect { snapshot ->
                 runCatching {
-                    val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(NOTIFICATION_ID, buildForegroundNotification(snapshot))
+                    manager.notify(NOTIFICATION_ID, buildForegroundNotification(snapshot))
                 }
             }
     }

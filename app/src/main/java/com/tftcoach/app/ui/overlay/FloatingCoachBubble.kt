@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import kotlinx.coroutines.launch
 /**
  * Immutable display state for the lightweight Liquid Glass floating overlay.
  */
+@Immutable
 data class OverlayBubbleState(
     val isCoachingActive: Boolean = true,
     val isScoutingMode: Boolean = false,
@@ -119,13 +121,15 @@ fun FloatingCoachBubble(
         else -> ArcaneCyan
     }
 
-    val glassRimBrush = Brush.linearGradient(
-        colors = listOf(
-            accentColor.copy(alpha = 0.85f),
-            GlassBorderLight,
-            accentColor.copy(alpha = 0.35f)
+    val glassRimBrush = remember(accentColor) {
+        Brush.linearGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.85f),
+                GlassBorderLight,
+                accentColor.copy(alpha = 0.35f)
+            )
         )
-    )
+    }
 
     // Only show pill during active speech or active scouting — NEVER leave idle/paused text stuck!
     val pillText = when {
@@ -145,14 +149,7 @@ fun FloatingCoachBubble(
             modifier = Modifier
                 .size(46.dp)
                 .clip(CircleShape)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xCC152238),
-                            GlassSurface
-                        )
-                    )
-                )
+                .background(brush = ORB_BG_BRUSH)
                 .border(width = 1.5.dp, brush = glassRimBrush, shape = CircleShape)
                 .pointerInput(touchSlop) {
                     awaitEachGesture {
@@ -249,12 +246,12 @@ fun FloatingCoachBubble(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xE00D1524))
+                    .clip(QUICK_BAR_SHAPE)
+                    .background(QUICK_BAR_BG)
                     .border(
                         width = 1.dp,
-                        brush = Brush.linearGradient(listOf(GlassBorderLight, GlassBorderSubtle)),
-                        shape = RoundedCornerShape(22.dp)
+                        brush = SUBTLE_GLASS_RIM_BRUSH,
+                        shape = QUICK_BAR_SHAPE
                     )
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -325,12 +322,12 @@ fun FloatingCoachBubble(
             Row(
                 modifier = Modifier
                     .widthIn(max = 220.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(SUBTITLE_PILL_SHAPE)
                     .background(GlassSurface)
                     .border(
                         width = 1.dp,
-                        brush = Brush.linearGradient(listOf(GlassBorderLight, GlassBorderSubtle)),
-                        shape = RoundedCornerShape(16.dp)
+                        brush = SUBTLE_GLASS_RIM_BRUSH,
+                        shape = SUBTITLE_PILL_SHAPE
                     )
                     .clickable(enabled = !scoutingActive) { onDismissSubtitle() }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -369,8 +366,8 @@ private fun QuickOrbChip(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x28FFFFFF))
+            .clip(QUICK_CHIP_SHAPE)
+            .background(QUICK_CHIP_BG)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -392,5 +389,16 @@ private fun QuickOrbChip(
     }
 }
 
+private val ORB_BG_BRUSH = Brush.verticalGradient(
+    colors = listOf(Color(0xCC152238), GlassSurface)
+)
+private val SUBTLE_GLASS_RIM_BRUSH = Brush.linearGradient(
+    colors = listOf(GlassBorderLight, GlassBorderSubtle)
+)
+private val QUICK_BAR_BG = Color(0xE00D1524)
+private val QUICK_CHIP_BG = Color(0x28FFFFFF)
+private val QUICK_BAR_SHAPE = RoundedCornerShape(22.dp)
+private val SUBTITLE_PILL_SHAPE = RoundedCornerShape(16.dp)
+private val QUICK_CHIP_SHAPE = RoundedCornerShape(14.dp)
 private const val HOLD_TO_SCOUT_DELAY_MS: Long = 400L
 private const val QUICK_MENU_AUTO_COLLAPSE_MS: Long = 4_000L

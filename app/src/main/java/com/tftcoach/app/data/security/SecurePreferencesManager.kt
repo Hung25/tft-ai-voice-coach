@@ -11,6 +11,7 @@ import java.security.GeneralSecurityException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Hardware-backed encrypted storage for API keys (Gemini / OpenAI) and coach configuration.
@@ -42,17 +43,28 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
                 putString(keyForProvider(provider), sanitized)
             }
         }.apply()
-        refreshState()
+        val hasKey = sanitized.isNotEmpty()
+        _settingsFlow.update { current ->
+            when (provider) {
+                AiProvider.GEMINI -> current.copy(hasGeminiKey = hasKey)
+                AiProvider.OPENAI -> current.copy(hasOpenAiKey = hasKey)
+            }
+        }
     }
 
     fun clearApiKey(provider: AiProvider) {
         prefs.edit().remove(keyForProvider(provider)).apply()
-        refreshState()
+        _settingsFlow.update { current ->
+            when (provider) {
+                AiProvider.GEMINI -> current.copy(hasGeminiKey = false)
+                AiProvider.OPENAI -> current.copy(hasOpenAiKey = false)
+            }
+        }
     }
 
     fun setProvider(provider: AiProvider) {
         prefs.edit().putString(KEY_PROVIDER, provider.name).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(provider = provider) }
     }
 
     fun setModel(provider: AiProvider, model: String) {
@@ -62,12 +74,17 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
             AiProvider.OPENAI -> KEY_OPENAI_MODEL
         }
         prefs.edit().putString(prefKey, trimmed).apply()
-        refreshState()
+        _settingsFlow.update { current ->
+            when (provider) {
+                AiProvider.GEMINI -> current.copy(geminiModel = trimmed)
+                AiProvider.OPENAI -> current.copy(openAiModel = trimmed)
+            }
+        }
     }
 
     fun setRankTier(rankTier: RankTier) {
         prefs.edit().putString(KEY_RANK_TIER, rankTier.name).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(rankTier = rankTier) }
     }
 
     fun setHighEloModeOverride(enabled: Boolean?) {
@@ -78,48 +95,54 @@ class SecurePreferencesManager @VisibleForTesting internal constructor(
                 putBoolean(KEY_HIGH_ELO_OVERRIDE, enabled)
             }
         }.apply()
-        refreshState()
+        _settingsFlow.update { it.copy(highEloModeOverride = enabled) }
     }
 
     fun setMatchQueueMode(mode: MatchQueueMode) {
         prefs.edit().putString(KEY_MATCH_QUEUE_MODE, mode.name).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(matchQueueMode = mode) }
     }
 
     fun setPlaystyleGoal(goal: PlaystyleGoal) {
         prefs.edit().putString(KEY_PLAYSTYLE_GOAL, goal.name).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(playstyleGoal = goal) }
     }
 
     fun setOverlayHudSize(size: OverlayHudSize) {
         prefs.edit().putString(KEY_OVERLAY_HUD_SIZE, size.name).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(overlayHudSize = size) }
     }
 
     fun setMetaDataUrl(url: String) {
-        val sanitized = url.trim().ifEmpty { CoachSettings.DEFAULT_META_DATA_URL }
+        val raw = url.trim()
+        val sanitized = if (raw.isEmpty() || raw == CoachSettings.LEGACY_PLACEHOLDER_META_DATA_URL) {
+            CoachSettings.DEFAULT_META_DATA_URL
+        } else {
+            raw
+        }
         prefs.edit().putString(KEY_META_DATA_URL, sanitized).apply()
-        refreshState()
+        _settingsFlow.update { it.copy(metaDataUrl = sanitized) }
     }
 
     fun recordMetaSync(patchVersion: String, timestampMillis: Long) {
+        val resolvedPatch = patchVersion.trim().ifEmpty { CoachSettings.DEFAULT_PATCH_VERSION }
         prefs.edit()
-            .putString(KEY_ACTIVE_PATCH, patchVersion.trim().ifEmpty { CoachSettings.DEFAULT_PATCH_VERSION })
+            .putString(KEY_ACTIVE_PATCH, resolvedPatch)
             .putLong(KEY_LAST_SYNC_TS, timestampMillis)
             .apply()
-        refreshState()
+        _settingsFlow.update {
+            it.copy(activePatchVersion = resolvedPatch, lastSyncTimestamp = timestampMillis)
+        }
     }
 
     fun setTtsConfig(speechRate: Float, pitch: Float) {
+        val clampedRate = speechRate.coerceIn(0.6f, 2.0f)
+        val clampedPitch = pitch.coerceIn(0.6f, 1.5f)
         prefs.edit()
-            .putFloat(KEY_TTS_SPEECH_RATE, speechRate.coerceIn(0.6f, 2.0f))
-            .putFloat(KEY_TTS_PITCH, pitch.coerceIn(0.6f, 1.5f))
+            .putFloat(KEY_TTS_SPEECH_RATE, clampedRate)
+            .putFloat(KEY_TTS_PITCH, clampedPitch)
             .apply()
-        refreshState()
-    }
-
-    private fun refreshState() {
-        _settingsFlow.value = readSettingsSnapshot()
+        _settingsFlow.update { it.copy(ttsSpeechRate = clampedRate, ttsPitch = clampedPitch) }
     }
 
     private fun readSettingsSnapshot(): CoachSettings {

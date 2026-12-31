@@ -1,5 +1,6 @@
 package com.tftcoach.app.data.security
 
+import androidx.compose.runtime.Immutable
 import com.tftcoach.app.data.local.model.RankTier
 
 /**
@@ -56,6 +57,7 @@ enum class OverlayHudSize(val shortLabel: String, val panelWidthDp: Int, val pan
  * Immutable UI-safe snapshot of user settings.
  * Intentionally excludes raw API keys so secrets never leak into logs or Compose state dumps.
  */
+@Immutable
 data class CoachSettings(
     val provider: AiProvider = AiProvider.GEMINI,
     val hasGeminiKey: Boolean = false,

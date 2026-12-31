@@ -30,6 +30,9 @@ interface ItemDao {
     @Query("SELECT COUNT(*) FROM items")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM items")
+    fun observeCount(): Flow<Int>
+
     @Upsert
     suspend fun upsertAll(items: List<ItemEntity>)
 

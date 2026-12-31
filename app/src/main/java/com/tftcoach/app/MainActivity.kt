@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,12 +86,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             TftCoachTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-                MainScreen(
-                    uiState = uiState,
-                    hasOverlayPermission = hasOverlayPermission,
-                    hasNotificationPermission = hasNotificationPermission,
-                    callbacks = MainScreenCallbacks(
+                val callbacks = remember(viewModel) {
+                    MainScreenCallbacks(
                         onRequestOverlayPermission = ::requestOverlayPermission,
                         onOpenAppInfoSettings = ::openAppInfoSettings,
                         onRequestNotificationPermission = ::requestNotificationPermission,
@@ -122,6 +119,13 @@ class MainActivity : ComponentActivity() {
                         onDeleteLesson = viewModel::deleteLesson,
                         onDismissBanner = viewModel::dismissStatusBanner
                     )
+                }
+
+                MainScreen(
+                    uiState = uiState,
+                    hasOverlayPermission = hasOverlayPermission,
+                    hasNotificationPermission = hasNotificationPermission,
+                    callbacks = callbacks
                 )
             }
         }

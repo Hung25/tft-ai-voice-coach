@@ -1,6 +1,7 @@
 package com.tftcoach.app
 
 import android.app.Application
+import android.os.Build
 import com.tftcoach.app.data.local.AppDatabase
 import com.tftcoach.app.data.remote.client.AiModelDiscoveryService
 import com.tftcoach.app.data.remote.client.UnifiedAiCoachClient
@@ -9,12 +10,19 @@ import com.tftcoach.app.data.security.SecurePreferencesManager
 import com.tftcoach.app.domain.engine.CoachSessionOrchestrator
 import com.tftcoach.app.service.ScreenCaptureCoordinator
 import com.tftcoach.app.service.StreamingTTSManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Lightweight manual dependency graph bound strictly to [Application] lifecycle.
  * Avoids heavy DI reflection/codegen frameworks to keep startup instant and Release APK < 25MB.
  */
 class TftCoachApplication : Application() {
+
+    private val warmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val databaseLazy = lazy { AppDatabase.getInstance(this) }
     val database: AppDatabase get() = databaseLazy.value
@@ -61,6 +69,18 @@ class TftCoachApplication : Application() {
     }
     val sessionOrchestrator: CoachSessionOrchestrator get() = sessionOrchestratorLazy.value
 
+    override fun onCreate() {
+        super.onCreate()
+        // Pre-warm KeyStore/EncryptedSharedPreferences and Room SQLite WAL on Dispatchers.IO
+        // so cold app launch does not block the Main UI Thread while inflating MainActivity.
+        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            warmupScope.launch {
+                runCatching { securePrefs }
+                runCatching { database }
+            }
+        }
+    }
+
     /**
      * Stops the session orchestrator only if it was actually initialized (avoids forcing lazy
      * KeyStore / TTS initialization during service teardown or Robolectric test cleanup).
@@ -89,6 +109,7 @@ class TftCoachApplication : Application() {
     }
 
     override fun onTerminate() {
+        warmupScope.cancel()
         if (sessionOrchestratorLazy.isInitialized()) {
             sessionOrchestratorLazy.value.close()
         }

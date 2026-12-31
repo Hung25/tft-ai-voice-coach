@@ -86,6 +86,14 @@ class DeepBrainEngine(
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) : Closeable {
 
+    private data class CachedCatalogSnapshot(
+        val patchVersion: String,
+        val comps: List<MetaCompEntity>,
+        val champions: List<com.tftcoach.app.data.local.entity.ChampionEntity>,
+        val items: List<com.tftcoach.app.data.local.entity.ItemEntity>,
+        val loadedAtMillis: Long
+    )
+
     private val closed = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + defaultDispatcher)
     private val stateLock = Any()
@@ -98,6 +106,9 @@ class DeepBrainEngine(
 
     private val appliedLessonIdsInMatch = LinkedHashSet<Long>()
 
+    @Volatile
+    private var cachedCatalog: CachedCatalogSnapshot? = null
+
     private var activeJob: Job? = null
     private var activePrefetchDedupeKey: String? = null
     private var prefetchedAdvice: PrefetchedAdvice? = null
@@ -106,6 +117,10 @@ class DeepBrainEngine(
     private var inFlightBuffer: StringBuilder? = null
     private var inFlightLivePipeEnabled: Boolean = false
     private var inFlightStage: String? = null
+
+    fun invalidateCatalogCache() {
+        cachedCatalog = null
+    }
 
     fun getAppliedLessonIdsInCurrentMatch(): Set<Long> = synchronized(stateLock) {
         appliedLessonIdsInMatch.toSet()
@@ -392,9 +407,33 @@ class DeepBrainEngine(
         )
         val categoryKeyword = contextBuilder.extractCategoryKeyword(triggerContext)
 
-        val allComps = database.metaCompDao().getTopCompsByPatch(patchVersion = patch, limit = 16)
-        val champions = database.championDao().getAll()
-        val items = database.itemDao().getAll()
+        val now = clockMillis()
+        val cached = cachedCatalog
+        val catalogSnapshot = if (cached != null &&
+            cached.patchVersion == patch &&
+            (now - cached.loadedAtMillis) in 0 until CATALOG_CACHE_TTL_MS
+        ) {
+            cached
+        } else {
+            val loadedComps = database.metaCompDao().getTopCompsByPatch(patchVersion = patch, limit = 16)
+            val loadedChamps = database.championDao().getAll()
+            val loadedItems = database.itemDao().getAll()
+            CachedCatalogSnapshot(
+                patchVersion = patch,
+                comps = loadedComps,
+                champions = loadedChamps,
+                items = loadedItems,
+                loadedAtMillis = now
+            ).also { fresh ->
+                // Only cache non-empty catalogs so early startup queries before sync don't pin empty lists
+                if (fresh.comps.isNotEmpty() || fresh.champions.isNotEmpty()) {
+                    cachedCatalog = fresh
+                }
+            }
+        }
+        val allComps = catalogSnapshot.comps
+        val champions = catalogSnapshot.champions
+        val items = catalogSnapshot.items
         val relevantLessons = database.aiLessonDao().getTopRelevantLessons(
             patchVersion = patch,
             rankTier = rankTier,
@@ -462,5 +501,6 @@ class DeepBrainEngine(
     companion object {
         // Expire stale pre-fetched advice after 90 seconds so outdated combat recommendations are never spoken
         private const val MAX_PREFETCH_AGE_MS: Long = 90_000L
+        private const val CATALOG_CACHE_TTL_MS: Long = 60_000L
     }
 }

@@ -1,5 +1,6 @@
 package com.tftcoach.app.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -34,6 +35,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -41,6 +44,7 @@ import kotlinx.coroutines.launch
  * Immutable UI state backing [com.tftcoach.app.ui.screens.MainScreen].
  * Raw API keys are intentionally excluded (read/written directly via [SecurePreferencesManager]).
  */
+@Immutable
 data class MainUiState(
     val settings: CoachSettings = CoachSettings(),
     val captureState: ScreenCaptureState = ScreenCaptureState.Idle,
@@ -91,6 +95,22 @@ data class MainUiState(
         }
 }
 
+private data class RuntimeControlsSnapshot(
+    val settings: CoachSettings,
+    val captureState: ScreenCaptureState,
+    val isCoachingActive: Boolean,
+    val isManualScoutingActive: Boolean,
+    val ttsState: TtsState
+)
+
+private data class DatabaseSummarySnapshot(
+    val championsCount: Int,
+    val itemsCount: Int,
+    val metaComps: List<MetaCompEntity>,
+    val matchesWithSnapshots: List<MatchWithSnapshots>,
+    val aiLessons: List<AiLessonEntity>
+)
+
 class MainViewModel(
     private val database: AppDatabase,
     private val securePrefs: SecurePreferencesManager,
@@ -122,60 +142,84 @@ class MainViewModel(
     }
 
     private fun observeReactiveStreams() {
+        // Pipeline 1: Settings, capture controls, and TTS status batched into 1 atomic UI update.
         viewModelScope.launch {
-            securePrefs.settingsFlow.collect { settings ->
-                _uiState.update { it.copy(settings = settings) }
+            combine(
+                securePrefs.settingsFlow,
+                captureCoordinator.captureState,
+                captureCoordinator.isCoachingActive,
+                captureCoordinator.isManualScoutingActive,
+                ttsManager.ttsState
+            ) { settings, capState, coachingActive, scoutingActive, tts ->
+                RuntimeControlsSnapshot(
+                    settings = settings,
+                    captureState = capState,
+                    isCoachingActive = coachingActive,
+                    isManualScoutingActive = scoutingActive,
+                    ttsState = tts
+                )
             }
+                .distinctUntilChanged()
+                .collect { runtime ->
+                    _uiState.update {
+                        if (it.settings == runtime.settings &&
+                            it.captureState == runtime.captureState &&
+                            it.isCoachingActive == runtime.isCoachingActive &&
+                            it.isManualScoutingActive == runtime.isManualScoutingActive &&
+                            it.ttsState == runtime.ttsState
+                        ) {
+                            it
+                        } else {
+                            it.copy(
+                                settings = runtime.settings,
+                                captureState = runtime.captureState,
+                                isCoachingActive = runtime.isCoachingActive,
+                                isManualScoutingActive = runtime.isManualScoutingActive,
+                                ttsState = runtime.ttsState
+                            )
+                        }
+                    }
+                }
         }
-        viewModelScope.launch {
-            captureCoordinator.captureState.collect { capState ->
-                _uiState.update { it.copy(captureState = capState) }
-            }
-        }
-        viewModelScope.launch {
-            captureCoordinator.isCoachingActive.collect { active ->
-                _uiState.update { it.copy(isCoachingActive = active) }
-            }
-        }
-        viewModelScope.launch {
-            captureCoordinator.isManualScoutingActive.collect { scouting ->
-                _uiState.update { it.copy(isManualScoutingActive = scouting) }
-            }
-        }
+
+        // Pipeline 2: Live coaching session snapshot (already deduplicated by CoachSessionOrchestrator).
         viewModelScope.launch {
             sessionOrchestrator.sessionState.collect { session ->
-                _uiState.update { it.copy(sessionState = session) }
+                _uiState.update { current ->
+                    if (current.sessionState == session) current else current.copy(sessionState = session)
+                }
             }
         }
+
+        // Pipeline 3: Batched Room DB streams using SQL COUNT(*) for champions & items (zero full-table row loads).
         viewModelScope.launch {
-            ttsManager.ttsState.collect { tts ->
-                _uiState.update { it.copy(ttsState = tts) }
+            combine(
+                database.championDao().observeCount(),
+                database.itemDao().observeCount(),
+                database.metaCompDao().observeAll(),
+                database.matchHistoryDao().observeAllMatchesWithSnapshots(),
+                database.aiLessonDao().observeAllLessons()
+            ) { champsCount, itemsCount, comps, matches, lessons ->
+                DatabaseSummarySnapshot(
+                    championsCount = champsCount,
+                    itemsCount = itemsCount,
+                    metaComps = comps,
+                    matchesWithSnapshots = matches,
+                    aiLessons = lessons
+                )
             }
-        }
-        viewModelScope.launch {
-            database.championDao().observeAll().collect { champs ->
-                _uiState.update { it.copy(championsCount = champs.size) }
-            }
-        }
-        viewModelScope.launch {
-            database.itemDao().observeAll().collect { items ->
-                _uiState.update { it.copy(itemsCount = items.size) }
-            }
-        }
-        viewModelScope.launch {
-            database.metaCompDao().observeAll().collect { comps ->
-                _uiState.update { it.copy(metaComps = comps) }
-            }
-        }
-        viewModelScope.launch {
-            database.matchHistoryDao().observeAllMatchesWithSnapshots().collect { matches ->
-                _uiState.update { it.copy(matchesWithSnapshots = matches) }
-            }
-        }
-        viewModelScope.launch {
-            database.aiLessonDao().observeAllLessons().collect { lessons ->
-                _uiState.update { it.copy(aiLessons = lessons) }
-            }
+                .distinctUntilChanged()
+                .collect { db ->
+                    _uiState.update {
+                        it.copy(
+                            championsCount = db.championsCount,
+                            itemsCount = db.itemsCount,
+                            metaComps = db.metaComps,
+                            matchesWithSnapshots = db.matchesWithSnapshots,
+                            aiLessons = db.aiLessons
+                        )
+                    }
+                }
         }
     }
 

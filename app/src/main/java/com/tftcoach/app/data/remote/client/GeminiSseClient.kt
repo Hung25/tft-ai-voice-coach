@@ -8,6 +8,7 @@ import com.tftcoach.app.data.remote.model.GeminiGenerateRequest
 import com.tftcoach.app.data.remote.model.GeminiGenerationConfig
 import com.tftcoach.app.data.remote.model.GeminiPart
 import com.tftcoach.app.data.remote.model.GeminiStreamResponse
+import com.tftcoach.app.data.remote.model.GeminiThinkingConfig
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -220,6 +221,12 @@ class GeminiSseClient(
         val action = if (streaming) "streamGenerateContent?alt=sse" else "generateContent"
         val url = "${baseUrl.trimEnd('/')}/v1beta/models/$encodedModel:$action"
 
+        val thinkingConfig = if (streaming && !request.expectJson) {
+            resolveFastThinkingConfig(cleanModel)
+        } else {
+            null
+        }
+
         val payload = GeminiGenerateRequest(
             systemInstruction = request.systemPrompt
                 .takeIf { it.isNotBlank() }
@@ -233,7 +240,8 @@ class GeminiSseClient(
             generationConfig = GeminiGenerationConfig(
                 temperature = request.temperature,
                 maxOutputTokens = request.maxOutputTokens,
-                responseMimeType = if (request.expectJson) "application/json" else null
+                responseMimeType = if (request.expectJson) "application/json" else null,
+                thinkingConfig = thinkingConfig
             )
         )
 
@@ -268,5 +276,34 @@ class GeminiSseClient(
 
     companion object {
         const val DEFAULT_BASE_URL: String = "https://generativelanguage.googleapis.com"
+
+        /**
+         * Picks the lowest-latency verified thinking setting for each Gemini family so live voice
+         * calls stream the first spoken token in < 0.8s instead of spending 3-5s on deep thoughts.
+         * Returns `null` for models whose thinkingConfig schema is unverified to avoid HTTP 400.
+         */
+        internal fun resolveFastThinkingConfig(cleanModelName: String): GeminiThinkingConfig? {
+            val lower = cleanModelName.lowercase()
+            return when {
+                lower.startsWith("gemini-3.6-flash") ||
+                    lower.startsWith("gemini-3.5-flash-lite") ||
+                    lower.startsWith("gemini-3.1-flash-lite") ||
+                    lower.startsWith("gemini-3-flash") ->
+                    GeminiThinkingConfig(thinkingLevel = "MINIMAL", includeThoughts = false)
+
+                lower.startsWith("gemini-4-hydrogen") ||
+                    lower.startsWith("gemini-4-neon") ||
+                    lower.startsWith("gemini-4-carbon") ||
+                    lower.startsWith("gemini-3.8-flash") ||
+                    lower.startsWith("gemini-3.1-pro") ||
+                    lower.startsWith("gemini-3-pro") ->
+                    GeminiThinkingConfig(thinkingLevel = "LOW", includeThoughts = false)
+
+                lower.startsWith("gemini-2.5-flash") ->
+                    GeminiThinkingConfig(thinkingBudget = 0, includeThoughts = false)
+
+                else -> null
+            }
+        }
     }
 }

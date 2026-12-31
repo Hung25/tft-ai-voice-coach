@@ -1,5 +1,6 @@
 package com.tftcoach.app.domain.engine
 
+import androidx.compose.runtime.Immutable
 import com.tftcoach.app.data.local.entity.ChampionEntity
 import com.tftcoach.app.data.local.entity.ItemEntity
 import com.tftcoach.app.data.local.entity.MetaCompEntity
@@ -27,6 +28,7 @@ enum class TacticalActionType(val badgeLabelVi: String) {
 /**
  * Exact roll probability & remaining bag pool analysis for a key carry champion.
  */
+@Immutable
 data class CarryRollOdds(
     val championId: String,
     val championName: String,
@@ -44,6 +46,7 @@ data class CarryRollOdds(
 /**
  * Comparison of the 3 core TFT macro lines simulated 3 rounds ahead.
  */
+@Immutable
 data class ThreeRoundSimulation(
     val projectedGoldHold3Rounds: Int,
     val projectedGoldPushXp3Rounds: Int,
@@ -59,6 +62,7 @@ data class ThreeRoundSimulation(
 /**
  * Dynamic lobby-adjusted viability ranking for a single [MetaCompEntity].
  */
+@Immutable
 data class CompViabilityScore(
     val comp: MetaCompEntity,
     val totalScore: Int,
@@ -74,6 +78,7 @@ data class CompViabilityScore(
  * Complete sub-5ms quantitative tactical snapshot driving both the Read-Only Floating Tactical HUD
  * and [DeepBrainEngine]'s prompt payload.
  */
+@Immutable
 data class TacticalPlanSnapshot(
     val stage: String,
     val recommendedAction: TacticalActionType,

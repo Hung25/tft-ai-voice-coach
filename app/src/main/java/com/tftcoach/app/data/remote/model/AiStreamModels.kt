@@ -65,13 +65,25 @@ data class GeminiPart(
 )
 
 @Serializable
+data class GeminiThinkingConfig(
+    @SerialName("thinkingLevel")
+    val thinkingLevel: String? = null,
+    @SerialName("thinkingBudget")
+    val thinkingBudget: Int? = null,
+    @SerialName("includeThoughts")
+    val includeThoughts: Boolean? = null
+)
+
+@Serializable
 data class GeminiGenerationConfig(
     @SerialName("temperature")
     val temperature: Double,
     @SerialName("maxOutputTokens")
     val maxOutputTokens: Int,
     @SerialName("responseMimeType")
-    val responseMimeType: String? = null
+    val responseMimeType: String? = null,
+    @SerialName("thinkingConfig")
+    val thinkingConfig: GeminiThinkingConfig? = null
 )
 
 @Serializable

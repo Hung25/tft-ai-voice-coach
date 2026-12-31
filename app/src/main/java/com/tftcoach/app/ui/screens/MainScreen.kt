@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -90,12 +91,29 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val CARD_SHAPE_16 = RoundedCornerShape(16.dp)
+private val CARD_SHAPE_14 = RoundedCornerShape(14.dp)
+private val CARD_SHAPE_12 = RoundedCornerShape(12.dp)
+private val CARD_SHAPE_10 = RoundedCornerShape(10.dp)
+private val CARD_SHAPE_8 = RoundedCornerShape(8.dp)
+private val BADGE_SHAPE_20 = RoundedCornerShape(20.dp)
+
+@Immutable
+private data class HistorySummaryStats(
+    val completedCount: Int,
+    val top4RatePercent: Int,
+    val top1Count: Int,
+    val averagePlacementText: String,
+    val pendingLossCount: Int
+)
+
 private enum class MainTab(val label: String, val icon: ImageVector) {
     COACH("HLV Live", CoachIcons.GraphicEq),
     SETTINGS("Cài đặt", CoachIcons.Settings),
     HISTORY("Lịch sử & Học", CoachIcons.History)
 }
 
+@Immutable
 data class MainScreenCallbacks(
     val onRequestOverlayPermission: () -> Unit,
     val onOpenAppInfoSettings: () -> Unit,
@@ -224,7 +242,7 @@ private fun CoachDashboardTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header & Anti-Cheat Read-Only badge
-        item {
+        item(key = "dash_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,7 +262,7 @@ private fun CoachDashboardTab(
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = BADGE_SHAPE_20,
                     color = EmeraldSuccess.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.5f))
                 ) {
@@ -272,11 +290,11 @@ private fun CoachDashboardTab(
 
         // Quick-Setup Checklist (visible whenever API Key or Meta Data still needs 1-tap setup)
         if (!uiState.settings.hasActiveProviderKey || uiState.metaComps.isEmpty()) {
-            item {
+            item(key = "dash_quick_setup") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = HextechSurface),
                     border = BorderStroke(1.dp, AmberScout.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = CARD_SHAPE_16
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -392,11 +410,11 @@ private fun CoachDashboardTab(
         }
 
         // Permissions & Launch Coach Card (Floating Overlay Bubble)
-        item {
+        item(key = "dash_launch_coach") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
                 border = BorderStroke(1.dp, HextechGold.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -596,11 +614,11 @@ private fun CoachDashboardTab(
         }
 
         // Tactical Strategy Mode Card (Normal Practice vs Ranked + Playstyle + HUD Size)
-        item {
+        item(key = "dash_strategy_mode") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
                 border = BorderStroke(1.dp, ArcaneCyan.copy(alpha = 0.3f)),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -661,7 +679,7 @@ private fun CoachDashboardTab(
         }
 
         // Live Telemetry, Quantitative Simulation & Subtitle Card
-        item {
+        item(key = "dash_live_telemetry") {
             val obs = uiState.sessionState.latestObservation
             val plan = uiState.sessionState.tacticalPlan
             val deepState = uiState.sessionState.deepBrainState
@@ -675,7 +693,7 @@ private fun CoachDashboardTab(
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -725,7 +743,7 @@ private fun CoachDashboardTab(
                         Surface(
                             color = HextechSurfaceElevated,
                             border = BorderStroke(1.dp, actionColor.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CARD_SHAPE_12,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -795,7 +813,7 @@ private fun CoachDashboardTab(
                     if (displayedAdvice.isNotBlank()) {
                         Surface(
                             color = HextechSurfaceElevated,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = CARD_SHAPE_10,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -825,13 +843,20 @@ private fun CoachDashboardTab(
         }
 
         // Target Meta Comp Picker (Live Lobby-Scored Priority Selection)
-        item {
+        item(key = "dash_target_comps") {
             val rankedScores = uiState.sessionState.tacticalPlan?.rankedComps.orEmpty()
             val scoreById = remember(rankedScores) { rankedScores.associateBy { it.comp.compId } }
+            val topOrderedComps = remember(rankedScores, uiState.metaComps) {
+                if (rankedScores.isNotEmpty()) {
+                    rankedScores.take(8).map { it.comp }
+                } else {
+                    uiState.metaComps.take(8)
+                }
+            }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -854,23 +879,18 @@ private fun CoachDashboardTab(
                         }
                     }
 
-                    if (uiState.metaComps.isEmpty()) {
+                    if (topOrderedComps.isEmpty()) {
                         Text(
                             text = "Chưa có dữ liệu Meta trong Room DB. Bấm Đồng bộ ở bước 2 phía trên để tải ngay.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     } else {
-                        val orderedComps = if (rankedScores.isNotEmpty()) {
-                            rankedScores.map { it.comp }
-                        } else {
-                            uiState.metaComps
-                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            orderedComps.take(8).forEach { comp ->
+                            topOrderedComps.forEach { comp ->
                                 val isSelected = uiState.sessionState.selectedTargetComp?.compId == comp.compId
                                 val scored = scoreById[comp.compId]
                                 val scoreLabel = scored?.let { " • ${it.totalScore}đ" }.orEmpty()
@@ -895,10 +915,10 @@ private fun CoachDashboardTab(
         }
 
         // Usage Hint Card
-        item {
+        item(key = "dash_usage_hint") {
             Surface(
                 color = HextechSurfaceElevated.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(14.dp),
+                shape = CARD_SHAPE_14,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -951,7 +971,7 @@ private fun SettingsTab(
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "settings_header") {
             Text(
                 text = "Cài đặt AI & Đồng bộ Meta",
                 style = MaterialTheme.typography.headlineSmall,
@@ -961,10 +981,10 @@ private fun SettingsTab(
         }
 
         // API Provider & Encrypted API Key Card
-        item {
+        item(key = "settings_api_provider") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1062,7 +1082,7 @@ private fun SettingsTab(
                             Surface(
                                 color = EmeraldSuccess.copy(alpha = 0.14f),
                                 border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = CARD_SHAPE_10,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -1089,7 +1109,7 @@ private fun SettingsTab(
                             Surface(
                                 color = CrimsonAlert.copy(alpha = 0.12f),
                                 border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = CARD_SHAPE_10,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
@@ -1161,10 +1181,10 @@ private fun SettingsTab(
         }
 
         // Rank Tier & High-Elo Mode Card
-        item {
+        item(key = "settings_rank_tier") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1216,10 +1236,10 @@ private fun SettingsTab(
         }
 
         // TTS Voice Speed & Pitch Card
-        item {
+        item(key = "settings_tts_voice") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1257,10 +1277,10 @@ private fun SettingsTab(
         }
 
         // Meta JSON Sync Card
-        item {
+        item(key = "settings_meta_sync") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = HextechSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = CARD_SHAPE_16
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1331,6 +1351,35 @@ private fun HistoryAndLessonsTab(
 ) {
     var showLessonsSection by rememberSaveable { mutableStateOf(false) }
 
+    val historyStats = remember(uiState.matchesWithSnapshots) {
+        var completed = 0
+        var top4 = 0
+        var top1 = 0
+        var placementSum = 0
+        var pendingLosses = 0
+        for (item in uiState.matchesWithSnapshots) {
+            val placement = item.match.finalPlacement
+            if (placement in 1..8) {
+                completed++
+                placementSum += placement
+                if (placement <= 4) top4++
+                if (placement == 1) top1++
+            }
+            if (item.match.isLossEligibleForReflection && item.snapshots.isNotEmpty()) {
+                pendingLosses++
+            }
+        }
+        val top4Rate = if (completed == 0) 0 else ((top4 * 100.0) / completed).roundToInt()
+        val avgText = if (completed == 0) "--" else String.format(Locale.US, "%.2f", placementSum.toDouble() / completed)
+        HistorySummaryStats(
+            completedCount = completed,
+            top4RatePercent = top4Rate,
+            top1Count = top1,
+            averagePlacementText = avgText,
+            pendingLossCount = pendingLosses
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1348,7 +1397,7 @@ private fun HistoryAndLessonsTab(
         Card(
             colors = CardDefaults.cardColors(containerColor = HextechSurface),
             border = BorderStroke(1.dp, HextechGold.copy(alpha = 0.3f)),
-            shape = RoundedCornerShape(14.dp),
+            shape = CARD_SHAPE_14,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1359,16 +1408,13 @@ private fun HistoryAndLessonsTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TelemetryStat("Trận xong", "${uiState.completedMatches.size}")
-                    TelemetryStat("Top 4", "${uiState.top4RatePercent}%")
-                    TelemetryStat("Top 1", "${uiState.top1Count}")
-                    TelemetryStat(
-                        "Avg Top",
-                        uiState.averagePlacement?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                    )
+                    TelemetryStat("Trận xong", "${historyStats.completedCount}")
+                    TelemetryStat("Top 4", "${historyStats.top4RatePercent}%")
+                    TelemetryStat("Top 1", "${historyStats.top1Count}")
+                    TelemetryStat("Avg Top", historyStats.averagePlacementText)
                     TelemetryStat("Bài học", "${uiState.aiLessons.size}")
                 }
-                if (uiState.pendingLossCount > 0) {
+                if (historyStats.pendingLossCount > 0) {
                     Button(
                         onClick = callbacks.onAnalyzeAllPendingLosses,
                         enabled = uiState.isAnalyzingMatchId == null,
@@ -1381,7 +1427,7 @@ private fun HistoryAndLessonsTab(
                         } else {
                             Icon(CoachIcons.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Tự học tất cả trận thua (${uiState.pendingLossCount} trận)")
+                            Text("Tự học tất cả trận thua (${historyStats.pendingLossCount} trận)")
                         }
                     }
                 }

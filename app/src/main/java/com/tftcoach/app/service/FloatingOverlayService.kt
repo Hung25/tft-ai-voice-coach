@@ -12,6 +12,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.tftcoach.app.R
 import com.tftcoach.app.TftCoachApplication
+import com.tftcoach.app.domain.engine.CoachSessionOrchestrator
 import com.tftcoach.app.domain.engine.DeepBrainState
 import com.tftcoach.app.ui.overlay.FloatingCoachBubble
 import com.tftcoach.app.ui.overlay.FloatingTacticalHudPanel
@@ -40,6 +42,9 @@ import com.tftcoach.app.ui.overlay.OverlayBubbleState
 import com.tftcoach.app.ui.overlay.TacticalHudState
 import com.tftcoach.app.ui.theme.TftCoachTheme
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -70,6 +75,8 @@ class FloatingOverlayService :
     private var windowManager: WindowManager? = null
     private var overlayView: ComposeView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var dragAccumX: Float = 0f
+    private var dragAccumY: Float = 0f
 
     override fun onCreate() {
         savedStateRegistryController.performAttach()
@@ -127,6 +134,9 @@ class FloatingOverlayService :
         val orchestrator = app.sessionOrchestrator
         orchestrator.startListening()
 
+        dragAccumX = 0f
+        dragAccumY = 0f
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -147,113 +157,14 @@ class FloatingOverlayService :
             setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
             setContent {
                 TftCoachTheme {
-                    val isCoachingActive by coordinator.isCoachingActive.collectAsState()
-                    val isScouting by coordinator.isManualScoutingActive.collectAsState()
-                    val sessionState by orchestrator.sessionState.collectAsState()
-                    val settings by app.securePrefs.settingsFlow.collectAsState()
-                    var isHudExpanded by remember { mutableStateOf(false) }
-
-                    val toggleCoachingAction = {
-                        val next = !coordinator.isCoachingActive.value
-                        coordinator.setCoachingActive(next)
-                        if (!next) {
-                            app.ttsManager.clearCurrentSubtitle()
-                        }
-                    }
-                    val toggleScoutingAction = {
-                        val nextScouting = !coordinator.isManualScoutingActive.value
-                        if (nextScouting && !coordinator.isCoachingActive.value) {
-                            coordinator.setCoachingActive(true)
-                        }
-                        coordinator.setManualScoutingActive(nextScouting)
-                    }
-
-                    if (isHudExpanded) {
-                        val hudState = TacticalHudState(
-                            isCoachingActive = isCoachingActive,
-                            isScoutingMode = isScouting,
-                            isPrefetching = sessionState.deepBrainState is DeepBrainState.Prefetching,
-                            queueMode = settings.matchQueueMode,
-                            playstyleGoal = settings.playstyleGoal,
-                            hudSize = settings.overlayHudSize,
-                            observation = sessionState.latestObservation,
-                            selectedTargetComp = sessionState.selectedTargetComp,
-                            tacticalPlan = sessionState.tacticalPlan,
-                            contestedSummary = sessionState.contestedSummary,
-                            availableMetaComps = sessionState.availableMetaComps,
-                            activeLessons = sessionState.activeLessons,
-                            latestAdvice = sessionState.latestSubtitle.ifBlank { sessionState.lastSpokenAdvice }
-                        )
-                        FloatingTacticalHudPanel(
-                            state = hudState,
-                            onCollapseToOrb = { isHudExpanded = false },
-                            onCycleHudSize = {
-                                val nextSize = settings.overlayHudSize.next()
-                                app.securePrefs.setOverlayHudSize(nextSize)
-                                clampOverlayForSize(nextSize.panelWidthDp, nextSize.panelMaxHeightDp)
-                            },
-                            onSelectQueueMode = { mode ->
-                                app.securePrefs.setMatchQueueMode(mode)
-                            },
-                            onSelectPlaystyle = { goal ->
-                                app.securePrefs.setPlaystyleGoal(goal)
-                            },
-                            onSelectTargetComp = { comp ->
-                                lifecycleScope.launch {
-                                    orchestrator.selectTargetComp(comp)
-                                }
-                            },
-                            onAskAiNow = {
-                                app.requestLiveAdviceFromQuickAction()
-                            },
-                            onToggleScouting = toggleScoutingAction,
-                            onToggleCoaching = toggleCoachingAction,
-                            onDragDelta = { dx, dy ->
-                                updateOverlayPosition(dx, dy)
-                            }
-                        )
-                    } else {
-                        val bubbleState = OverlayBubbleState(
-                            isCoachingActive = isCoachingActive,
-                            isScoutingMode = isScouting,
-                            isPrefetching = sessionState.deepBrainState is DeepBrainState.Prefetching,
-                            subtitleText = sessionState.latestSubtitle,
-                            contestedOpponentsCount = sessionState.contestedSummary.totalContestedOpponents
-                        )
-
-                        FloatingCoachBubble(
-                            state = bubbleState,
-                            onTapToggleCoach = toggleCoachingAction,
-                            onScoutingHoldChanged = { holding ->
-                                coordinator.setManualScoutingActive(holding)
-                            },
-                            onToggleScouting = toggleScoutingAction,
-                            onAskAiNow = {
-                                app.requestLiveAdviceFromQuickAction()
-                            },
-                            onOpenTacticalHud = {
-                                isHudExpanded = true
-                                clampOverlayForSize(
-                                    settings.overlayHudSize.panelWidthDp,
-                                    settings.overlayHudSize.panelMaxHeightDp
-                                )
-                            },
-                            onDismissSubtitle = {
-                                app.ttsManager.clearCurrentSubtitle()
-                            },
-                            onHideOverlay = {
-                                removeOverlayView()
-                                ServiceCompat.stopForeground(
-                                    this@FloatingOverlayService,
-                                    ServiceCompat.STOP_FOREGROUND_REMOVE
-                                )
-                                stopSelf()
-                            },
-                            onDragDelta = { dx, dy ->
-                                updateOverlayPosition(dx, dy)
-                            }
-                        )
-                    }
+                    OverlayRootContent(
+                        app = app,
+                        coordinator = coordinator,
+                        orchestrator = orchestrator,
+                        onClampForSize = ::clampOverlayForSize,
+                        onDragDelta = ::updateOverlayPosition,
+                        onHideOverlay = ::hideAndStopSelf
+                    )
                 }
             }
         }
@@ -268,20 +179,233 @@ class FloatingOverlayService :
         }
     }
 
+    @Composable
+    private fun OverlayRootContent(
+        app: TftCoachApplication,
+        coordinator: ScreenCaptureCoordinator,
+        orchestrator: CoachSessionOrchestrator,
+        onClampForSize: (widthDp: Int, heightDp: Int) -> Unit,
+        onDragDelta: (dx: Float, dy: Float) -> Unit,
+        onHideOverlay: () -> Unit
+    ) {
+        var isHudExpanded by remember { mutableStateOf(false) }
+
+        val toggleCoachingAction = remember(coordinator, app) {
+            {
+                val next = !coordinator.isCoachingActive.value
+                coordinator.setCoachingActive(next)
+                if (!next) {
+                    app.ttsManager.clearCurrentSubtitle()
+                }
+            }
+        }
+        val toggleScoutingAction = remember(coordinator) {
+            {
+                val nextScouting = !coordinator.isManualScoutingActive.value
+                if (nextScouting && !coordinator.isCoachingActive.value) {
+                    coordinator.setCoachingActive(true)
+                }
+                coordinator.setManualScoutingActive(nextScouting)
+            }
+        }
+        val askAiNowAction = remember(app) {
+            { app.requestLiveAdviceFromQuickAction() }
+        }
+
+        if (isHudExpanded) {
+            ExpandedTacticalHudContent(
+                app = app,
+                coordinator = coordinator,
+                orchestrator = orchestrator,
+                onCollapseToOrb = { isHudExpanded = false },
+                onClampForSize = onClampForSize,
+                onToggleCoaching = toggleCoachingAction,
+                onToggleScouting = toggleScoutingAction,
+                onAskAiNow = askAiNowAction,
+                onDragDelta = onDragDelta
+            )
+        } else {
+            CollapsedCoachOrbContent(
+                app = app,
+                coordinator = coordinator,
+                orchestrator = orchestrator,
+                onOpenTacticalHud = {
+                    isHudExpanded = true
+                    val hudSize = app.securePrefs.currentSettings.overlayHudSize
+                    onClampForSize(hudSize.panelWidthDp, hudSize.panelMaxHeightDp)
+                },
+                onToggleCoaching = toggleCoachingAction,
+                onToggleScouting = toggleScoutingAction,
+                onAskAiNow = askAiNowAction,
+                onHideOverlay = onHideOverlay,
+                onDragDelta = onDragDelta
+            )
+        }
+    }
+
+    /**
+     * Narrowly observes ONLY the 5 tiny fields required by the 46dp orb so background
+     * telemetry/plan/settings emissions cause ZERO recompositions during active TFT gameplay.
+     */
+    @Composable
+    private fun CollapsedCoachOrbContent(
+        app: TftCoachApplication,
+        coordinator: ScreenCaptureCoordinator,
+        orchestrator: CoachSessionOrchestrator,
+        onOpenTacticalHud: () -> Unit,
+        onToggleCoaching: () -> Unit,
+        onToggleScouting: () -> Unit,
+        onAskAiNow: () -> Unit,
+        onHideOverlay: () -> Unit,
+        onDragDelta: (dx: Float, dy: Float) -> Unit
+    ) {
+        val bubbleStateFlow = remember(coordinator, orchestrator) {
+            val narrowSessionFlow = orchestrator.sessionState
+                .map { session ->
+                    Triple(
+                        session.deepBrainState is DeepBrainState.Prefetching,
+                        session.latestSubtitle,
+                        session.contestedSummary.totalContestedOpponents
+                    )
+                }
+                .distinctUntilChanged()
+
+            combine(
+                coordinator.isCoachingActive,
+                coordinator.isManualScoutingActive,
+                narrowSessionFlow
+            ) { coaching, scouting, (prefetching, subtitle, contested) ->
+                OverlayBubbleState(
+                    isCoachingActive = coaching,
+                    isScoutingMode = scouting,
+                    isPrefetching = prefetching,
+                    subtitleText = subtitle,
+                    contestedOpponentsCount = contested
+                )
+            }.distinctUntilChanged()
+        }
+
+        val initialState = remember(coordinator, orchestrator) {
+            val s = orchestrator.sessionState.value
+            OverlayBubbleState(
+                isCoachingActive = coordinator.isCoachingActive.value,
+                isScoutingMode = coordinator.isManualScoutingActive.value,
+                isPrefetching = s.deepBrainState is DeepBrainState.Prefetching,
+                subtitleText = s.latestSubtitle,
+                contestedOpponentsCount = s.contestedSummary.totalContestedOpponents
+            )
+        }
+
+        val bubbleState by bubbleStateFlow.collectAsState(initial = initialState)
+        val onHoldChanged = remember(coordinator) {
+            { holding: Boolean -> coordinator.setManualScoutingActive(holding) }
+        }
+        val onDismissSubtitle = remember(app) {
+            { app.ttsManager.clearCurrentSubtitle() }
+        }
+
+        FloatingCoachBubble(
+            state = bubbleState,
+            onTapToggleCoach = onToggleCoaching,
+            onScoutingHoldChanged = onHoldChanged,
+            onToggleScouting = onToggleScouting,
+            onAskAiNow = onAskAiNow,
+            onOpenTacticalHud = onOpenTacticalHud,
+            onDismissSubtitle = onDismissSubtitle,
+            onHideOverlay = onHideOverlay,
+            onDragDelta = onDragDelta
+        )
+    }
+
+    /**
+     * Collects full HUD telemetry & user strategy settings ONLY while the HUD panel is expanded.
+     */
+    @Composable
+    private fun ExpandedTacticalHudContent(
+        app: TftCoachApplication,
+        coordinator: ScreenCaptureCoordinator,
+        orchestrator: CoachSessionOrchestrator,
+        onCollapseToOrb: () -> Unit,
+        onClampForSize: (widthDp: Int, heightDp: Int) -> Unit,
+        onToggleCoaching: () -> Unit,
+        onToggleScouting: () -> Unit,
+        onAskAiNow: () -> Unit,
+        onDragDelta: (dx: Float, dy: Float) -> Unit
+    ) {
+        val isCoachingActive by coordinator.isCoachingActive.collectAsState()
+        val isScouting by coordinator.isManualScoutingActive.collectAsState()
+        val sessionState by orchestrator.sessionState.collectAsState()
+        val settings by app.securePrefs.settingsFlow.collectAsState()
+
+        val hudState = remember(isCoachingActive, isScouting, sessionState, settings) {
+            TacticalHudState(
+                isCoachingActive = isCoachingActive,
+                isScoutingMode = isScouting,
+                isPrefetching = sessionState.deepBrainState is DeepBrainState.Prefetching,
+                queueMode = settings.matchQueueMode,
+                playstyleGoal = settings.playstyleGoal,
+                hudSize = settings.overlayHudSize,
+                observation = sessionState.latestObservation,
+                selectedTargetComp = sessionState.selectedTargetComp,
+                tacticalPlan = sessionState.tacticalPlan,
+                contestedSummary = sessionState.contestedSummary,
+                availableMetaComps = sessionState.availableMetaComps,
+                activeLessons = sessionState.activeLessons,
+                latestAdvice = sessionState.latestSubtitle.ifBlank { sessionState.lastSpokenAdvice }
+            )
+        }
+
+        FloatingTacticalHudPanel(
+            state = hudState,
+            onCollapseToOrb = onCollapseToOrb,
+            onCycleHudSize = {
+                val nextSize = app.securePrefs.currentSettings.overlayHudSize.next()
+                app.securePrefs.setOverlayHudSize(nextSize)
+                onClampForSize(nextSize.panelWidthDp, nextSize.panelMaxHeightDp)
+            },
+            onSelectQueueMode = { mode -> app.securePrefs.setMatchQueueMode(mode) },
+            onSelectPlaystyle = { goal -> app.securePrefs.setPlaystyleGoal(goal) },
+            onSelectTargetComp = { comp ->
+                lifecycleScope.launch {
+                    orchestrator.selectTargetComp(comp)
+                }
+            },
+            onAskAiNow = onAskAiNow,
+            onToggleScouting = onToggleScouting,
+            onToggleCoaching = onToggleCoaching,
+            onDragDelta = onDragDelta
+        )
+    }
+
+    private fun hideAndStopSelf() {
+        removeOverlayView()
+        ServiceCompat.stopForeground(
+            this@FloatingOverlayService,
+            ServiceCompat.STOP_FOREGROUND_REMOVE
+        )
+        stopSelf()
+    }
+
     private fun clampOverlayForSize(widthDp: Int, heightDp: Int) {
         val wm = windowManager ?: return
         val view = overlayView ?: return
         val params = overlayParams ?: return
 
+        dragAccumX = 0f
+        dragAccumY = 0f
         val dm = resources.displayMetrics
         val targetW = (widthDp * dm.density).roundToInt()
         val targetH = (heightDp * dm.density).roundToInt()
         val maxX = (dm.widthPixels - targetW).coerceAtLeast(0)
         val maxY = (dm.heightPixels - targetH).coerceAtLeast(0)
 
-        params.x = params.x.coerceIn(0, maxX)
-        params.y = params.y.coerceIn(0, maxY)
-        runCatching { wm.updateViewLayout(view, params) }
+        val nextX = params.x.coerceIn(0, maxX)
+        val nextY = params.y.coerceIn(0, maxY)
+        if (nextX != params.x || nextY != params.y) {
+            params.x = nextX
+            params.y = nextY
+            runCatching { wm.updateViewLayout(view, params) }
+        }
     }
 
     private fun updateOverlayPosition(dx: Float, dy: Float) {
@@ -289,19 +413,36 @@ class FloatingOverlayService :
         val view = overlayView ?: return
         val params = overlayParams ?: return
 
+        // Accumulate sub-pixel touch deltas so slow drags never stutter or drop movement,
+        // and only issue a WindowManager Binder IPC when integer coordinates actually move.
+        dragAccumX += dx
+        dragAccumY += dy
+        val stepX = dragAccumX.toInt()
+        val stepY = dragAccumY.toInt()
+        if (stepX == 0 && stepY == 0) return
+
+        dragAccumX -= stepX
+        dragAccumY -= stepY
+
         val dm = resources.displayMetrics
         val maxX = (dm.widthPixels - view.width).coerceAtLeast(0)
         val maxY = (dm.heightPixels - view.height).coerceAtLeast(0)
 
-        params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
-        params.y = (params.y + dy.roundToInt()).coerceIn(0, maxY)
-        runCatching { wm.updateViewLayout(view, params) }
+        val nextX = (params.x + stepX).coerceIn(0, maxX)
+        val nextY = (params.y + stepY).coerceIn(0, maxY)
+        if (nextX != params.x || nextY != params.y) {
+            params.x = nextX
+            params.y = nextY
+            runCatching { wm.updateViewLayout(view, params) }
+        }
     }
 
     private fun removeOverlayView() {
         val view = overlayView ?: return
         overlayView = null
         overlayParams = null
+        dragAccumX = 0f
+        dragAccumY = 0f
         runCatching { view.disposeComposition() }
         runCatching { windowManager?.removeViewImmediate(view) }
     }

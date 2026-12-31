@@ -74,6 +74,10 @@ class ScoutFrameRoiBitmaps(
  */
 class RoiCropper {
 
+    private val bufferLock = Any()
+    private var scratchPixels: IntArray = IntArray(0)
+    private var scratchRowBytes: ByteArray = ByteArray(0)
+
     /**
      * Extracts all match-rhythm HUD ROIs directly from a single MediaProjection RGBA_8888 [Image]
      * without allocating a full-screen Bitmap.
@@ -95,6 +99,8 @@ class RoiCropper {
 
     /**
      * Extracts all match-rhythm HUD ROIs directly from an RGBA_8888 [ByteBuffer].
+     * Intentionally omits `lobbySidebarBitmap` during regular match-rhythm ticks (only used in
+     * Semi-Auto Scouting probes) to cut unnecessary native Bitmap allocations.
      */
     fun cropGameFrameFromRgbaBuffer(
         buffer: ByteBuffer,
@@ -112,7 +118,7 @@ class RoiCropper {
             levelBitmap = cropFromRgbaBuffer(buffer, imageWidth, imageHeight, pixelStride, rowStride, profile.levelRoi),
             hpBitmap = cropFromRgbaBuffer(buffer, imageWidth, imageHeight, pixelStride, rowStride, profile.hpRoi),
             viewedPlayerNameBitmap = cropFromRgbaBuffer(buffer, imageWidth, imageHeight, pixelStride, rowStride, profile.viewedPlayerNameRoi),
-            lobbySidebarBitmap = cropFromRgbaBuffer(buffer, imageWidth, imageHeight, pixelStride, rowStride, profile.lobbySidebarRoi),
+            lobbySidebarBitmap = null,
             shopCardBitmaps = profile.shopSlotCardRois.map { roi ->
                 cropFromRgbaBuffer(buffer, imageWidth, imageHeight, pixelStride, rowStride, roi)
             },
@@ -199,7 +205,7 @@ class RoiCropper {
             levelBitmap = cropFromBitmap(source, profile.levelRoi),
             hpBitmap = cropFromBitmap(source, profile.hpRoi),
             viewedPlayerNameBitmap = cropFromBitmap(source, profile.viewedPlayerNameRoi),
-            lobbySidebarBitmap = cropFromBitmap(source, profile.lobbySidebarRoi),
+            lobbySidebarBitmap = null,
             shopCardBitmaps = profile.shopSlotCardRois.map { cropFromBitmap(source, it) },
             shopNameBitmaps = profile.shopSlotNameRois.map { cropFromBitmap(source, it) },
             itemBenchBitmaps = profile.itemBenchSlotRois.map { cropFromBitmap(source, it) }
@@ -209,6 +215,8 @@ class RoiCropper {
     /**
      * Extracts a single [NormalizedRect] directly from an RGBA_8888 [ByteBuffer], accounting for
      * GPU `rowStride` alignment padding and arbitrary `pixelStride`.
+     *
+     * Reuses internal scratch arrays to eliminate ~56 per-frame GC allocations during TFT matches.
      */
     fun cropFromRgbaBuffer(
         buffer: ByteBuffer,
@@ -232,30 +240,50 @@ class RoiCropper {
             return null
         }
 
-        val argbPixels = IntArray(rect.width * rect.height)
-        val rowBuffer = ByteArray(rect.width * pixelStride)
-        var dstPixelIndex = 0
+        val pixelCount = rect.width * rect.height
+        val rowByteCount = rect.width * pixelStride
 
-        for (y in rect.top until rect.bottom) {
-            val srcRowOffset = y * rowStride + rect.left * pixelStride
-            src.position(srcRowOffset)
-            src.get(rowBuffer, 0, rowBuffer.size)
-
-            var pxByteOffset = 0
-            for (x in 0 until rect.width) {
-                val r = rowBuffer[pxByteOffset].toInt() and 0xFF
-                val g = rowBuffer[pxByteOffset + 1].toInt() and 0xFF
-                val b = rowBuffer[pxByteOffset + 2].toInt() and 0xFF
-                val a = rowBuffer[pxByteOffset + 3].toInt() and 0xFF
-                argbPixels[dstPixelIndex++] = (a shl 24) or (r shl 16) or (g shl 8) or b
-                pxByteOffset += pixelStride
+        return synchronized(bufferLock) {
+            if (scratchPixels.size < pixelCount) {
+                scratchPixels = IntArray(pixelCount)
             }
-        }
+            if (scratchRowBytes.size < rowByteCount) {
+                scratchRowBytes = ByteArray(rowByteCount)
+            }
+            val argbPixels = scratchPixels
+            val rowBuffer = scratchRowBytes
+            var dstPixelIndex = 0
 
-        return try {
-            Bitmap.createBitmap(argbPixels, rect.width, rect.height, Bitmap.Config.ARGB_8888)
-        } catch (_: Throwable) {
-            null
+            for (y in rect.top until rect.bottom) {
+                val srcRowOffset = y * rowStride + rect.left * pixelStride
+                src.position(srcRowOffset)
+                src.get(rowBuffer, 0, rowByteCount)
+
+                var pxByteOffset = 0
+                for (x in 0 until rect.width) {
+                    val r = rowBuffer[pxByteOffset].toInt() and 0xFF
+                    val g = rowBuffer[pxByteOffset + 1].toInt() and 0xFF
+                    val b = rowBuffer[pxByteOffset + 2].toInt() and 0xFF
+                    val a = rowBuffer[pxByteOffset + 3].toInt() and 0xFF
+                    argbPixels[dstPixelIndex++] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    pxByteOffset += pixelStride
+                }
+            }
+
+            try {
+                // Bitmap.createBitmap(colors, offset, stride, width, height, config) copies out
+                // only rect.width * rect.height pixels, keeping scratchPixels safely reusable.
+                Bitmap.createBitmap(
+                    argbPixels,
+                    0,
+                    rect.width,
+                    rect.width,
+                    rect.height,
+                    Bitmap.Config.ARGB_8888
+                )
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 

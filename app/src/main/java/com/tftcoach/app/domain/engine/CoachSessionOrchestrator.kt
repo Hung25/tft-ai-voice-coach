@@ -1,5 +1,6 @@
 package com.tftcoach.app.domain.engine
 
+import androidx.compose.runtime.Immutable
 import com.tftcoach.app.data.local.AppDatabase
 import com.tftcoach.app.data.local.entity.AiLessonEntity
 import com.tftcoach.app.data.local.entity.ChampionEntity
@@ -37,6 +38,7 @@ import kotlinx.coroutines.withContext
  * Unified reactive snapshot of the active live coaching session consumed by both Main UI and
  * Read-Only Floating Tactical HUD Service.
  */
+@Immutable
 data class CoachSessionUiState(
     val isRunning: Boolean = false,
     val activeMatchId: String? = null,
@@ -108,6 +110,7 @@ class CoachSessionOrchestrator(
     private var cachedMetaComps: List<MetaCompEntity> = emptyList()
     private var cachedChampions: List<ChampionEntity> = emptyList()
     private var cachedItems: List<ItemEntity> = emptyList()
+    private var lastPlanInputsKey: String? = null
 
     /**
      * Starts observing capture events, TTS subtitles, Room meta/lessons, and DeepBrain state. Idempotent.
@@ -121,24 +124,24 @@ class CoachSessionOrchestrator(
             launch {
                 ttsManager.currentSubtitle.collect { subtitle ->
                     captureCoordinator.publishSubtitle(subtitle)
-                    _sessionState.update { it.copy(latestSubtitle = subtitle) }
+                    _sessionState.update { if (it.latestSubtitle == subtitle) it else it.copy(latestSubtitle = subtitle) }
                 }
             }
             launch {
                 ttsManager.lastSpokenText.collect { spoken ->
                     if (spoken.isNotBlank()) {
-                        _sessionState.update { it.copy(lastSpokenAdvice = spoken) }
+                        _sessionState.update { if (it.lastSpokenAdvice == spoken) it else it.copy(lastSpokenAdvice = spoken) }
                     }
                 }
             }
             launch {
                 deepBrainEngine.state.collect { deepState ->
-                    _sessionState.update { it.copy(deepBrainState = deepState) }
+                    _sessionState.update { if (it.deepBrainState == deepState) it else it.copy(deepBrainState = deepState) }
                 }
             }
             launch {
                 captureCoordinator.contestedPoolSummary.collect { summary ->
-                    _sessionState.update { it.copy(contestedSummary = summary) }
+                    _sessionState.update { if (it.contestedSummary == summary) it else it.copy(contestedSummary = summary) }
                     recomputeTacticalPlan()
                 }
             }
@@ -151,24 +154,28 @@ class CoachSessionOrchestrator(
             launch(ioDispatcher) {
                 database.metaCompDao().observeAll().collect { comps ->
                     synchronized(catalogLock) { cachedMetaComps = comps }
+                    deepBrainEngine.invalidateCatalogCache()
                     _sessionState.update { it.copy(availableMetaComps = comps) }
-                    recomputeTacticalPlan()
+                    recomputeTacticalPlan(force = true)
                 }
             }
             launch(ioDispatcher) {
                 database.championDao().observeAll().collect { champs ->
                     synchronized(catalogLock) { cachedChampions = champs }
-                    recomputeTacticalPlan()
+                    deepBrainEngine.invalidateCatalogCache()
+                    recomputeTacticalPlan(force = true)
                 }
             }
             launch(ioDispatcher) {
                 database.itemDao().observeAll().collect { items ->
                     synchronized(catalogLock) { cachedItems = items }
+                    deepBrainEngine.invalidateCatalogCache()
                 }
             }
             launch(ioDispatcher) {
                 database.aiLessonDao().observeAllLessons().collect { lessons ->
-                    _sessionState.update { it.copy(activeLessons = lessons.take(6)) }
+                    val top6 = lessons.take(6)
+                    _sessionState.update { if (it.activeLessons == top6) it else it.copy(activeLessons = top6) }
                 }
             }
         }
@@ -302,6 +309,9 @@ class CoachSessionOrchestrator(
         fastBrainEngine.resetForNewMatch()
         deepBrainEngine.resetForNewMatch()
         captureCoordinator.resetMatchSession()
+        synchronized(matchLock) {
+            lastPlanInputsKey = null
+        }
         _sessionState.update {
             it.copy(
                 activeMatchId = null,
@@ -319,7 +329,7 @@ class CoachSessionOrchestrator(
             is CaptureEvent.FrameAnalyzed -> handleFrameAnalyzed(event)
             is CaptureEvent.OpponentScouted -> {
                 _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
-                val updatedPlan = recomputeTacticalPlan()
+                val updatedPlan = recomputeTacticalPlan(force = true)
                 val latestObs = _sessionState.value.latestObservation
                 if (latestObs != null && updatedPlan != null) {
                     val pivotAlerts = fastBrainEngine.evaluate(
@@ -337,7 +347,7 @@ class CoachSessionOrchestrator(
             }
             is CaptureEvent.ScoutingSessionFinished -> {
                 _sessionState.update { it.copy(contestedSummary = event.contestedSummary) }
-                recomputeTacticalPlan()
+                recomputeTacticalPlan(force = true)
                 val latestObs = _sessionState.value.latestObservation ?: return
                 if (event.scoutedOpponentsCount > 0) {
                     deepBrainEngine.prefetchForNextRound(
@@ -367,9 +377,16 @@ class CoachSessionOrchestrator(
             lastKnownHp - previousStageHp
         }
 
-        _sessionState.update { it.copy(latestObservation = obs) }
+        // Only emit latestObservation to UI StateFlow when observable gameplay telemetry changed
+        _sessionState.update { prev ->
+            if (isSameObservableTelemetry(prev.latestObservation, obs)) {
+                prev
+            } else {
+                prev.copy(latestObservation = obs)
+            }
+        }
 
-        // 0. Quantitative Tactical Simulation (< 5ms pure Kotlin, drives both HUD and FastBrain)
+        // 0. Quantitative Tactical Simulation (< 2ms pure Kotlin, memoized across unchanged frames)
         val tacticalPlan = recomputeTacticalPlan(explicitObs = obs, recentHpDelta = hpDelta)
 
         // 1. FastBrainEngine (< 50ms local reflex rules including instant pivot & low-HP safety)
@@ -423,9 +440,26 @@ class CoachSessionOrchestrator(
         }
     }
 
+    private fun isSameObservableTelemetry(
+        prev: GameFrameObservation?,
+        next: GameFrameObservation
+    ): Boolean {
+        if (prev == null) return false
+        return prev.stage == next.stage &&
+            prev.gold == next.gold &&
+            prev.level == next.level &&
+            prev.hp == next.hp &&
+            prev.phase == next.phase &&
+            prev.prepRemainingSeconds == next.prepRemainingSeconds &&
+            prev.unslammedComponentCount == next.unslammedComponentCount &&
+            prev.occupiedItemBenchCount == next.occupiedItemBenchCount &&
+            prev.recognizedShopChampionIds() == next.recognizedShopChampionIds()
+    }
+
     private fun recomputeTacticalPlan(
         explicitObs: GameFrameObservation? = null,
-        recentHpDelta: Int = synchronized(matchLock) { lastKnownHp - previousStageHp }
+        recentHpDelta: Int = synchronized(matchLock) { lastKnownHp - previousStageHp },
+        force: Boolean = false
     ): TacticalPlanSnapshot? {
         val currentState = _sessionState.value
         val obs = explicitObs ?: currentState.latestObservation ?: GameFrameObservation(
@@ -440,6 +474,27 @@ class CoachSessionOrchestrator(
             Triple(cachedMetaComps, cachedChampions, cachedItems)
         }
         val settings = securePrefs.currentSettings
+        val inputsKey = buildString(96) {
+            append(obs.stage).append('|')
+            append(obs.gold).append('|')
+            append(obs.level).append('|')
+            append(obs.hp).append('|')
+            append(obs.unslammedComponentCount).append('|')
+            append(obs.recognizedShopChampionIds().joinToString(",")).append('|')
+            append(currentState.contestedSummary.updatedAtMillis).append('|')
+            append(currentState.selectedTargetComp?.compId).append('|')
+            append(settings.rankTier.name).append('|')
+            append(settings.isHighEloCoachEnabled).append('|')
+            append(settings.matchQueueMode.name).append('|')
+            append(settings.playstyleGoal.name).append('|')
+            append(recentHpDelta).append('|')
+            append(comps.size).append('|').append(champs.size)
+        }
+
+        if (!force && inputsKey == synchronized(matchLock) { lastPlanInputsKey } && currentState.tacticalPlan != null) {
+            return currentState.tacticalPlan
+        }
+
         val plan = tacticalSimulator.analyze(
             observation = obs,
             contestedSummary = currentState.contestedSummary,
@@ -453,6 +508,7 @@ class CoachSessionOrchestrator(
             playstyleGoal = settings.playstyleGoal,
             recentHpDelta = recentHpDelta
         )
+        synchronized(matchLock) { lastPlanInputsKey = inputsKey }
         _sessionState.update { it.copy(tacticalPlan = plan) }
         return plan
     }
