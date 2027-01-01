@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -30,14 +33,42 @@ android {
         }
     }
 
+    val localKeystoreProps = Properties().apply {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.isFile) {
+            propsFile.inputStream().use { load(it) }
+        }
+    }
+
+    val resolvedKeystorePath = localKeystoreProps.getProperty("storeFile")?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: System.getenv("KEYSTORE_PATH")?.trim().takeUnless { it.isNullOrEmpty() }
+    val resolvedKeystoreFile = resolvedKeystorePath?.let { path ->
+        val candidate = File(path)
+        if (candidate.isAbsolute) candidate else rootProject.file(path)
+    }
+    val resolvedStorePassword = localKeystoreProps.getProperty("storePassword")?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: System.getenv("KEYSTORE_PASSWORD")
+    val resolvedKeyAlias = localKeystoreProps.getProperty("keyAlias")?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: System.getenv("KEY_ALIAS")
+    val resolvedKeyPassword = localKeystoreProps.getProperty("keyPassword")?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: System.getenv("KEY_PASSWORD")
+
+    val hasLocalReleaseKeystore = resolvedKeystoreFile != null &&
+        resolvedKeystoreFile.isFile &&
+        !resolvedStorePassword.isNullOrBlank() &&
+        !resolvedKeyAlias.isNullOrBlank() &&
+        !resolvedKeyPassword.isNullOrBlank()
+
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+            if (hasLocalReleaseKeystore) {
+                storeFile = resolvedKeystoreFile
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -55,11 +86,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
+            signingConfig = if (hasLocalReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                // Fallback signing so APKs built without custom release secrets are still v2/v3 signed
-                // and directly installable on Android devices instead of emitting an uninstallable unsigned APK.
+                // Fallback signing only when no local keystore.properties is present on a fresh clone.
                 signingConfigs.getByName("debug")
             }
         }

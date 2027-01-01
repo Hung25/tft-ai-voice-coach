@@ -17,6 +17,8 @@ build/
 
 # Local configuration & secrets
 local.properties
+keystore/
+dist/
 *.jks
 *.keystore
 keystore.properties
