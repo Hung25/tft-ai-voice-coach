@@ -22,3 +22,7 @@
 # Build bản Release R8 (arm64-v8a)
 ./gradlew assembleRelease
 ```
+
+## TFT AI Research Lab (môi trường nghiên cứu offline)
+
+Module Python riêng cho AI tự chơi, học tăng cường, đánh giá đối chứng và chạy worker trên Samsung A90/Termux. Không thay đổi Android Voice Coach hoặc luồng ký APK release. Xem [Research Lab — hướng dẫn và kết quả](research_lab/README.md).
