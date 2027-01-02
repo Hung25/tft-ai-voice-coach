@@ -106,3 +106,7 @@ Mốc chất lượng tiếp theo: agent phải vượt heuristic ổn định t
 ## Remote AI Server (v0.2)
 
 Tham khảo [Remote Server: Android, A90, Ubuntu và Telegram](REMOTE_SERVER.md). Worker CLI v0.1 vẫn độc lập; backend dùng data directory riêng để tránh tranh chấp khi training.
+
+### Video Learning & Telegram Research Menu
+
+[Hướng dẫn v0.2.1](VIDEO_LEARNING.md): đọc video local bằng FFmpeg/Tesseract, xác minh nhãn, học model nhẹ bằng CPU, và menu /research dạng nút bấm.

@@ -20,8 +20,8 @@ def main():
         message = (
             f"TFT AI Research Lab {API_VERSION}: mã nguồn cập nhật, bài kiểm thử đạt.\n"
             "Khởi động lại backend để sử dụng bản mới.\n"
-            "/research_status /research_train /research_pause /research_resume "
-            "/research_stop /research_models /research_history /research_logs"
+            "/research — mở menu AI Server (sau khi gắn menu adapter).\n"
+            "Lệnh cũ vẫn hoạt động."
         )
         req = Request(f"https://api.telegram.org/bot{token}/sendMessage",
                       data=json.dumps({"chat_id": chat, "text": message}).encode(),

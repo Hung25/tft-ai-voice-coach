@@ -1,0 +1,24 @@
+{
+  "fixture": "3 generated 4-second numeric HUD clips (not TFT footage)",
+  "fields": {
+    "correct": 35,
+    "wrong": 0,
+    "missing": 1
+  },
+  "total_fields": 36,
+  "elapsed_s": 30.211,
+  "training_videos": 2,
+  "held_out_videos": 1,
+  "evaluation": {
+    "train_samples": 6,
+    "test_samples": 1,
+    "accuracy": 1.0,
+    "majority_baseline": 0.0,
+    "evaluation_kind": "held-out-video action labels; not placement/rank"
+  },
+  "prediction": {
+    "level_up": 0.72973,
+    "spend": 0.243243,
+    "hold": 0.027027
+  }
+}

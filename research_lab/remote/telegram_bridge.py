@@ -43,6 +43,7 @@ class LocalApi:
 
 
 HELP = (
+    "/research — menu nút bấm (khi bot đã gắn menu adapter)\n"
     "/research_status — trạng thái AI/server\n"
     "/research_train 1000 — training thêm\n"
     "/research_pause · /research_resume · /research_stop\n"
@@ -58,14 +59,14 @@ def handle_update(update: dict, *, allowed_chat_id: int, allowed_user_id: int, c
     message = update.get("message", {})
     chat, sender = message.get("chat", {}), message.get("from", {})
     text = message.get("text")
-    if not isinstance(text, str) or not text.startswith("/research_"):
+    if not isinstance(text, str) or not (text.startswith("/research_") or text.split("@", 1)[0] == "/research"):
         return None
     if chat.get("type") != "private" or chat.get("id") != allowed_chat_id or sender.get("id") != allowed_user_id:
         return None
     parts = text.split()
     command = parts[0].split("@", 1)[0]
     try:
-        if command == "/research_help":
+        if command in {"/research", "/research_help"}:
             return HELP
         if command == "/research_status" and len(parts) == 1:
             status = client.call("status")
@@ -106,7 +107,7 @@ def handle_from_env(update: dict) -> str | None:
     """Drop-in adapter; configure environment on the existing private bot server."""
     # Check authorization before reading secrets or invoking the local backend.
     message = update.get("message", {})
-    if not str(message.get("text", "")).startswith("/research_"):
+    if not (str(message.get("text", "")).startswith("/research_") or str(message.get("text", "")).split("@", 1)[0] == "/research"):
         return None
     try:
         chat = int(os.environ["TFT_TELEGRAM_CHAT_ID"])
