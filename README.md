@@ -32,3 +32,5 @@ Module Python riêng cho AI tự chơi, học tăng cường, đánh giá đối
 FastAPI/WebSocket riêng, token xác thực, Tailscale/HTTPS, dashboard Android, điều khiển training, checkpoint, benchmark, history và bridge cho Telegram. Xem [hướng dẫn triển khai Remote Server](research_lab/REMOTE_SERVER.md).
 
 - [Video Learning / Telegram menu](research_lab/VIDEO_LEARNING.md) — nghiên cứu offline và điều khiển qua /research.
+
+- [Data Hub v0.3 — corpus, provenance, offline evaluation](research_lab/DATA_HUB.md)

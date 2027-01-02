@@ -1,0 +1,16 @@
+{
+  "fixture": "40 synthetic independent lobbies, deliberately correlated terminal features; no TFT source rows or assets",
+  "kind": "terminal-outcome-logistic-cpu",
+  "evaluation": {
+    "train_lobbies": 32,
+    "test_lobbies": 8,
+    "train_rows": 256,
+    "test_rows": 64,
+    "accuracy": 1.0,
+    "balanced_baseline": 0.5,
+    "brier": 0.030524,
+    "constant_brier": 0.25,
+    "split": "exact-match-ID grouped; not chronological; no cross-patch transfer"
+  },
+  "note": "Synthetic functionality test only; not actual TFT strategy skill"
+}

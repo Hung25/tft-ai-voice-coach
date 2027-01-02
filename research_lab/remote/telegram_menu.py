@@ -32,7 +32,7 @@ PAGES = {
     "home": ("🧠 TFT AI Research Lab", [
         [("📡 Trạng thái", "status"), ("🎮 Huấn luyện", "training")],
         [("🎬 Học từ video", "video"), ("📊 Model & kết quả", "knowledge")],
-        [("⚙️ Hệ thống", "system")]]),
+        [("📚 Kho dữ liệu", "datahub"), ("⚙️ Hệ thống", "system")]]),
     "training": ("🎮 Huấn luyện mô phỏng", [
         [("▶️ 100 trận", "train100"), ("▶️ 1.000 trận", "train1000")],
         [("▶️ 5.000 trận", "train5000")], [("⏸ Tạm dừng", "pause"), ("▶️ Tiếp tục", "resume")],
@@ -43,6 +43,9 @@ PAGES = {
     "knowledge": ("📊 Model & kết quả", [
         [("Model mô phỏng", "models"), ("Lịch sử đánh giá", "history")],
         [("Model video / báo cáo", "video_status")]]),
+    "datahub": ("📚 Kho dữ liệu AI\nKiểm tra nguồn, audit và báo cáo thật. Không tự tải dữ liệu khi quyền sử dụng chưa được xác minh.", [
+        [("📋 Nguồn đã nghiên cứu", "data_sources"), ("📊 Kết quả audit", "data_audit")],
+        [("🧠 Kiến thức", "data_insights"), ("Hướng dẫn nhập", "data_help")], [("🎬 Video", "video")]]),
     "system": ("⚙️ Hệ thống", [
         [("📄 Nhật ký", "logs"), ("ℹ️ Phiên bản", "version")],
         [("⬆️ Cập nhật source", "update"), ("Tiến độ update", "update_status")]]),
@@ -230,6 +233,25 @@ def _review_decide(chat, user, action):
 def _select(chat, user, action):
     if action in PAGES:
         return page(action)
+    if action in {"data_sources", "data_audit", "data_help", "data_insights"}:
+        import json
+        try:
+            catalog=json.loads((Path(__file__).resolve().parents[1]/"datahub/source_catalog.json").read_text(encoding="utf-8"))
+            riley,kaggle,video=catalog["sources"]
+            if action=="data_sources":
+                text="GitHub RIleyyu1/TFT: audit-only; chưa xác minh quyền training.\nKaggle: CC0 được công bố, dữ liệu lịch sử 2022; cần kiểm tra quyền gốc và file CSV.\nVideo: cần clip được phép sử dụng."
+            elif action=="data_audit":
+                v=riley["verified"]; k=kaggle["verified"]
+                text=(f"GitHub: {v['match_rows']} trận, {v['participant_rows']} người chơi; {v['complete_lobbies']} lobby đủ, {v['incomplete_lobbies']} thiếu.\n"
+                      f"Kaggle v{k['version']}: {k['file_count_display']} file, {k['size_display']}; metadata đã kiểm tra, chưa có CSV thực.\nVideo thật đã kiểm chứng quyền: {video['verified']['actual_gameplay_videos']}.")
+            elif action=="data_insights":
+                text="Không học lẫn patch/set. Lõi trống = chưa biết, không phải không chọn. Cấp cuối trận không chứng minh lên cấp gây thắng. Video cần xác minh nhãn; model outcome không phải policy. Xem DATA_HUB.md / knowledge_notes.json."
+            else:
+                text="Nhập CSV local qua SSH, kiểm tra nguồn và hash trước học. Xem research_lab/DATA_HUB.md. Video tiếp tục dùng menu Video Learning; không đồng bộ tự động khi chưa có quyền."
+            return page("datahub",text)
+        except (OSError,ValueError,KeyError):
+            return page("datahub","Không đọc được danh mục nguồn.")
+
     if action in COMMANDS:
         command, back = COMMANDS[action]
         return page(back, _legacy(chat, user, command))

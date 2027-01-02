@@ -26,6 +26,10 @@ Backend mặc định chỉ lắng nghe `127.0.0.1:8766`; từ chối wildcard, 
 - Start luôn tiếp tục model working latest; chọn snapshot chỉ đổi inference, không rollback trainer. Mỗi job hoàn thành có snapshot và benchmark 100 trận mỗi chính sách. 200 báo cáo, 1000 log, 1000 inference gần nhất, 64 snapshot; phiên bản được chọn không bị tự dọn. Lưu trữ data ngoài Git. Chỉ dùng một backend/CLI writer cho data directory.
 - Hiện chưa cần llama.cpp, PyTorch CPU hay OpenCV trên A90: Q-learning có chi phí cực thấp; OCR hiện tại vẫn là module Android read-only. Sau khi có Mini PC mới cân nhắc thêm engine ML/LLM CPU tùy số liệu benchmark; API không phụ thuộc LLM.
 
+## Data Hub v0.3
+
+[DATA_HUB.md](DATA_HUB.md): kiểm tra 3 nguồn, audit dữ liệu, kho bằng chứng, model CPU offline có cổng quyền sử dụng và menu Kho dữ liệu. Không tải tự động.
+
 ## Video Learning và menu Telegram (v0.2.1)
 
 Xem [VIDEO_LEARNING.md](VIDEO_LEARNING.md) để cài OCR video local, học từ nhãn đã xác minh và tích hợp menu /research dạng inline button, giữ tương thích lệnh cũ.

@@ -110,3 +110,5 @@ Tham khảo [Remote Server: Android, A90, Ubuntu và Telegram](REMOTE_SERVER.md)
 ### Video Learning & Telegram Research Menu
 
 [Hướng dẫn v0.2.1](VIDEO_LEARNING.md): đọc video local bằng FFmpeg/Tesseract, xác minh nhãn, học model nhẹ bằng CPU, và menu /research dạng nút bấm.
+
+- [Data Hub v0.3 — nghiên cứu ba nguồn, audit dữ liệu và model CPU](DATA_HUB.md)
