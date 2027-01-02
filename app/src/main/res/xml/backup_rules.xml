@@ -2,6 +2,7 @@
 <full-backup-content>
     <!-- Never back up EncryptedSharedPreferences or local WAL SQLite journals -->
     <exclude domain="sharedpref" path="tft_coach_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="research_remote_encrypted.xml" />
     <exclude domain="database" path="tft_ai_voice_coach.db" />
     <exclude domain="database" path="tft_ai_voice_coach.db-wal" />
     <exclude domain="database" path="tft_ai_voice_coach.db-shm" />

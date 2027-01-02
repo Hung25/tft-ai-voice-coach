@@ -26,3 +26,7 @@
 ## TFT AI Research Lab (môi trường nghiên cứu offline)
 
 Module Python riêng cho AI tự chơi, học tăng cường, đánh giá đối chứng và chạy worker trên Samsung A90/Termux. Không thay đổi Android Voice Coach hoặc luồng ký APK release. Xem [Research Lab — hướng dẫn và kết quả](research_lab/README.md).
+
+### Remote AI Server v0.2 (Android + A90 / Ubuntu)
+
+FastAPI/WebSocket riêng, token xác thực, Tailscale/HTTPS, dashboard Android, điều khiển training, checkpoint, benchmark, history và bridge cho Telegram. Xem [hướng dẫn triển khai Remote Server](research_lab/REMOTE_SERVER.md).

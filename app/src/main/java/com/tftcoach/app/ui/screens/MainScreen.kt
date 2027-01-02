@@ -110,7 +110,8 @@ private data class HistorySummaryStats(
 private enum class MainTab(val label: String, val icon: ImageVector) {
     COACH("HLV Live", CoachIcons.GraphicEq),
     SETTINGS("Cài đặt", CoachIcons.Settings),
-    HISTORY("Lịch sử & Học", CoachIcons.History)
+    HISTORY("Lịch sử & Học", CoachIcons.History),
+    RESEARCH("AI Server", CoachIcons.Dashboard)
 }
 
 @Immutable
@@ -201,6 +202,7 @@ fun MainScreen(
                     uiState = uiState,
                     callbacks = callbacks
                 )
+                MainTab.RESEARCH -> ResearchServerScreen()
                 MainTab.HISTORY -> HistoryAndLessonsTab(
                     uiState = uiState,
                     callbacks = callbacks,

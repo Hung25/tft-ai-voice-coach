@@ -1,0 +1,68 @@
+{
+  "api_version": "0.2.0",
+  "environment": "Cloud Linux loopback TLS; not device or cellular latency",
+  "initial_episodes": 5000,
+  "final_episodes": 5500,
+  "inference_requests": 30,
+  "inference_compute": {
+    "median_ms": 0.086,
+    "p95_nearest_rank_ms": 0.183
+  },
+  "https_round_trip": {
+    "median_ms": 7.237,
+    "p95_nearest_rank_ms": 13.456
+  },
+  "waiting_inference_seen": true,
+  "model_id": "q-5500-38235b6e5d3a43d5abeed685c4f206d5",
+  "evaluation_seed": 2031,
+  "results": {
+    "learned": {
+      "games": 100,
+      "mean_placement": 3.65,
+      "top4_rate": 0.66,
+      "win_rate": 0.08,
+      "placements": [
+        8,
+        14,
+        24,
+        20,
+        28,
+        5,
+        1,
+        0
+      ]
+    },
+    "random": {
+      "games": 100,
+      "mean_placement": 6.4,
+      "top4_rate": 0.04,
+      "win_rate": 0.0,
+      "placements": [
+        0,
+        0,
+        2,
+        2,
+        26,
+        21,
+        22,
+        27
+      ]
+    },
+    "heuristic": {
+      "games": 100,
+      "mean_placement": 2.87,
+      "top4_rate": 0.84,
+      "win_rate": 0.19,
+      "placements": [
+        19,
+        25,
+        24,
+        16,
+        14,
+        2,
+        0,
+        0
+      ]
+    }
+  }
+}

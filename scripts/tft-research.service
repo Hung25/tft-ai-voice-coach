@@ -1,0 +1,30 @@
+[Unit]
+Description=TFT AI Research Lab private CPU backend
+After=network.target
+
+[Service]
+Type=simple
+User=tft-research
+Group=tft-research
+WorkingDirectory=/opt/tft-research/current
+ExecStart=/opt/tft-research/current/.venv/bin/python -m research_lab.remote --host 127.0.0.1 --port 8766 --data-dir /var/lib/tft-research/data --token-file /etc/tft-research/tokens
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tft-research/data
+MemoryMax=6G
+CPUQuota=300%
+TasksMax=64
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=NUMEXPR_NUM_THREADS=1
+Environment=TFT_MIN_FREE_RAM_MB=512
+
+[Install]
+WantedBy=multi-user.target

@@ -2,10 +2,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="tft_coach_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="research_remote_encrypted.xml" />
         <exclude domain="database" path="tft_ai_voice_coach.db" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="tft_coach_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="research_remote_encrypted.xml" />
         <exclude domain="database" path="tft_ai_voice_coach.db" />
     </device-transfer>
 </data-extraction-rules>

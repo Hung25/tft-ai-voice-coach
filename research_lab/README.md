@@ -102,3 +102,7 @@ Dữ liệu chi tiết: [benchmarks/](benchmarks/). Model sau 5.000 trận có 1
 5. **Dài hạn:** đánh giá bằng bộ tình huống được phép sử dụng và tiêu chí chuyên môn do người nghiên cứu xác định. Thách Đấu là mục tiêu nghiên cứu, không phải rank hiện tại hoặc bảo đảm kết quả.
 
 Mốc chất lượng tiếp theo: agent phải vượt heuristic ổn định trên nhiều training/evaluation seed trước khi tuyên bố thành công của thuật toán.
+
+## Remote AI Server (v0.2)
+
+Tham khảo [Remote Server: Android, A90, Ubuntu và Telegram](REMOTE_SERVER.md). Worker CLI v0.1 vẫn độc lập; backend dùng data directory riêng để tránh tranh chấp khi training.
